@@ -6,11 +6,11 @@ sealed interface SettingValue {
     data class Present(val raw: String) : SettingValue
 }
 
-/** App 只碰这三项 secure 设置；autofill 只读。 */
-enum class CredentialKey(val settingName: String, val writable: Boolean) {
-    ENABLED("credential_service", true),
-    PRIMARY("credential_service_primary", true),
-    AUTOFILL("autofill_service", false),
+/** App 只碰这三项 secure 设置。 */
+enum class CredentialKey(val settingName: String) {
+    ENABLED("credential_service"),
+    PRIMARY("credential_service_primary"),
+    AUTOFILL("autofill_service"),
 }
 
 data class CredentialSnapshot(val enabled: SettingValue, val primary: SettingValue, val autofill: SettingValue)

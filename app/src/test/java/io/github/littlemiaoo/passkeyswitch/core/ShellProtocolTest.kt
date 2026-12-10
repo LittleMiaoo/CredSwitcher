@@ -30,11 +30,19 @@ class ShellProtocolTest {
         assertTrue(isAllowedSettingsCommand(listOf("settings", "--user", "999", "delete", "secure", "credential_service_primary")))
     }
 
+    @Test fun whitelistAllowsAutofillWrites() {
+        assertTrue(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "secure", "autofill_service", "x")))
+        assertTrue(isAllowedSettingsCommand(listOf("settings", "--user", "0", "delete", "secure", "autofill_service")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "secure", "autofill_service")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "secure", "autofill_service", "x", "y")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "global", "autofill_service", "x")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "secure", "android_id", "x")))
+    }
+
     @Test fun whitelistRejectsEverythingElse() {
         assertFalse(isAllowedSettingsCommand(listOf("sh", "-c", "id")))
         assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "get", "secure", "android_id")))
         assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "global", "credential_service", "x")))
-        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "secure", "autofill_service", "x")))
         assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "secure", "credential_service")))
         assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "get", "secure", "credential_service", "extra")))
         assertFalse(isAllowedSettingsCommand(listOf("settings", "get", "secure", "credential_service")))

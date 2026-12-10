@@ -30,11 +30,11 @@ fun isAllowedSettingsCommand(argv: List<String>): Boolean {
     if (argv.size < 6 || argv[0] != "settings" || argv[1] != "--user" || argv[4] != "secure") return false
     val user = argv[2]
     if (user.isEmpty() || user.length > 5 || !user.all { it in '0'..'9' }) return false
-    val key = CredentialKey.entries.firstOrNull { it.settingName == argv[5] } ?: return false
+    if (CredentialKey.entries.none { it.settingName == argv[5] }) return false
     return when (argv[3]) {
         "get" -> argv.size == 6
-        "delete" -> argv.size == 6 && key.writable
-        "put" -> argv.size == 7 && key.writable
+        "delete" -> argv.size == 6
+        "put" -> argv.size == 7
         else -> false
     }
 }

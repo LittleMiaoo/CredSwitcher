@@ -7,6 +7,7 @@ import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Present
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Unset
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,9 +20,9 @@ class CredentialSwitcherTest {
         autofill = Present("com.onepassword.android/com.onepassword.android.Autofill"),
     )
 
-    private class Fixture(initial: CredentialSnapshot) {
+    private class Fixture(initial: CredentialSnapshot, initialFile: Map<String, String>) {
         val settings = fakeSettingsOf(initial)
-        val file = FakeKeyValueFile()
+        val file = FakeKeyValueFile(initialFile)
         var store = newStateStore(file)
         val log = DiagnosticsLog({ 1000L })
         val switcher = CredentialSwitcher(settings, store, log) { 1000L }
@@ -34,11 +35,16 @@ class CredentialSwitcherTest {
         fun stopFailing() { file.shouldFail = { false } }
     }
 
-    private fun fixture(initial: CredentialSnapshot = base) = Fixture(initial)
+    private fun fixture(initial: CredentialSnapshot = base, file: Map<String, String> = emptyMap()) = Fixture(initial, file)
+
+    private suspend fun CredentialSwitcher.previewAndRestore(): OperationResult {
+        val result = previewRestore()
+        return if (result is OperationResult.ConfirmRestore) restore(result.preview.current) else result
+    }
 
     @Test fun switchAppendsTargetKeepsOthersSetsPrimary() = runTest {
         val f = fixture()
-        val result = f.switcher.switchTo(OP)
+        val result = f.switcher.apply(ChangeTarget(passkey = OP))
         assertTrue(result is OperationResult.Verified)
         assertEquals(setOf(X, OP), f.settings[ENABLED].components())
         assertEquals(Present(OP.flatten()), f.settings[PRIMARY])
@@ -46,28 +52,28 @@ class CredentialSwitcherTest {
 
     @Test fun firstSwitchSavesBackupOfOriginal() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         assertEquals(Backup(base, 1000L), f.backup)
     }
 
     @Test fun secondSwitchKeepsFirstBackup() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
-        assertTrue(f.switcher.switchTo(BW) is OperationResult.Verified)
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = BW)) is OperationResult.Verified)
         assertEquals(base, f.backup!!.snapshot)
     }
 
     @Test fun repeatedSwitchWritesNothing() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         val writesAfterFirst = f.settings.writes.size
-        assertTrue(f.switcher.switchTo(OP) is OperationResult.Verified)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.NoChange)
         assertEquals(writesAfterFirst, f.settings.writes.size)
     }
 
     @Test fun switchFromUnsetCreatesValues() = runTest {
         val f = fixture(CredentialSnapshot(Unset, Unset, Unset))
-        assertTrue(f.switcher.switchTo(OP) is OperationResult.Verified)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
         assertEquals(Present(OP.flatten()), f.settings[ENABLED])
         assertEquals(Present(OP.flatten()), f.settings[PRIMARY])
         assertEquals(Unset, f.backup!!.snapshot.enabled)
@@ -77,7 +83,7 @@ class CredentialSwitcherTest {
     @Test fun writeErrorRollsBackAndReportsFailure() = runTest {
         val f = fixture()
         f.settings.failWritesOn = setOf(PRIMARY)
-        val result = f.switcher.switchTo(OP) as OperationResult.Failed
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
         assertEquals(RollbackResult.Succeeded, result.rollback)
         assertEquals(base.enabled, f.settings[ENABLED])
         assertEquals(base.primary, f.settings[PRIMARY])
@@ -88,7 +94,7 @@ class CredentialSwitcherTest {
         val f = fixture()
         f.settings.failWritesOn = setOf(PRIMARY)
         f.settings.failAllWritesAfterFirstFailure = true
-        val result = f.switcher.switchTo(OP) as OperationResult.Failed
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
         assertTrue(result.rollback is RollbackResult.Failed)
     }
 
@@ -99,7 +105,7 @@ class CredentialSwitcherTest {
         f.settings.readOverride = { key, value ->
             if (key == ENABLED && f.settings.writes.size >= 2) Present(X.flatten() + ":" + OP.flatten()) else value
         }
-        val result = f.switcher.switchTo(OP) as OperationResult.Failed
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
         val rollback = result.rollback as RollbackResult.NotConfirmed
         assertEquals(setOf(X, OP), rollback.actual!!.enabled.components())
         assertNotNull(f.pendingCheck)
@@ -109,7 +115,7 @@ class CredentialSwitcherTest {
         val f = fixture()
         f.settings.failWritesOn = setOf(PRIMARY)
         f.settings.beforeRead = { if (f.settings.writes.size >= 2) throw ChannelLostException("gone") }
-        val result = f.switcher.switchTo(OP) as OperationResult.Failed
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
         assertEquals(RollbackResult.NotConfirmed(null), result.rollback)
         assertNotNull(f.pendingCheck)
     }
@@ -119,7 +125,7 @@ class CredentialSwitcherTest {
         // 写入和撤回都报错，但读回与操作前一致
         f.settings.failWritesOn = setOf(ENABLED)
         f.settings.failAllWritesAfterFirstFailure = true
-        val result = f.switcher.switchTo(OP) as OperationResult.Failed
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
         assertEquals(RollbackResult.Succeeded, result.rollback)
         assertNull(f.pendingCheck)
     }
@@ -127,16 +133,16 @@ class CredentialSwitcherTest {
     @Test fun mismatchIsUnverifiableAndNotRolledBack() = runTest {
         val f = fixture()
         f.settings.readOverride = { key, value -> if (key == ENABLED) base.enabled else value }
-        val result = f.switcher.switchTo(OP) as OperationResult.Unverifiable
-        assertEquals(UnverifiableReason.MISMATCH, result.reason)
-        assertNotNull(result.actual)
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Mismatch
+        assertFalse(result.blockedNewChange)
+        assertEquals(base.enabled, result.conflict.actual.enabled)
         assertEquals(Present(OP.flatten()), f.settings[PRIMARY])
     }
 
     @Test fun connectionLostBeforeReadbackReconnectsOnce() = runTest {
         val f = fixture()
         f.settings.disconnectAfterWrites = 2
-        assertTrue(f.switcher.switchTo(OP) is OperationResult.Verified)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
         assertEquals(1, f.settings.reconnectCount)
     }
 
@@ -144,18 +150,15 @@ class CredentialSwitcherTest {
         val f = fixture()
         f.settings.disconnectAfterWrites = 2
         f.settings.reconnectSucceeds = false
-        assertEquals(
-            OperationResult.Unverifiable(UnverifiableReason.CONNECTION_LOST, null),
-            f.switcher.switchTo(OP),
-        )
-        assertEquals(PendingCheck.AfterSwitch(base, OP), f.pendingCheck)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Unverifiable)
+        assertEquals(planChange(base, ChangeTarget(passkey = OP)).copy(createdBackup = true), f.pendingCheck)
     }
 
     @Test fun recheckVerifiesPendingSwitchAfterReconnect() = runTest {
         val f = fixture()
         f.settings.disconnectAfterWrites = 2
         f.settings.reconnectSucceeds = false
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         f.settings.reconnectSucceeds = true
         assertTrue(f.switcher.recheck() is OperationResult.Verified)
         assertNull(f.pendingCheck)
@@ -167,8 +170,8 @@ class CredentialSwitcherTest {
 
     @Test fun restoreWritesBackupAndClearsIt() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
-        assertTrue(f.switcher.restore() is OperationResult.Verified)
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        assertTrue(f.switcher.previewAndRestore() is OperationResult.Verified)
         assertEquals(base.enabled, f.settings[ENABLED])
         assertEquals(base.primary, f.settings[PRIMARY])
         assertNull(f.backup)
@@ -177,8 +180,8 @@ class CredentialSwitcherTest {
 
     @Test fun restoreDeletesKeysThatWereUnset() = runTest {
         val f = fixture(CredentialSnapshot(Unset, Unset, Unset))
-        f.switcher.switchTo(OP)
-        assertTrue(f.switcher.restore() is OperationResult.Verified)
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        assertTrue(f.switcher.previewAndRestore() is OperationResult.Verified)
         assertEquals(Unset, f.settings[ENABLED])
         assertEquals(Unset, f.settings[PRIMARY])
         assertTrue((ENABLED to Unset) in f.settings.writes)
@@ -186,8 +189,8 @@ class CredentialSwitcherTest {
 
     @Test fun restoreKeepsEmptyStringDistinct() = runTest {
         val f = fixture(base.copy(enabled = Present("")))
-        f.switcher.switchTo(OP)
-        assertTrue(f.switcher.restore() is OperationResult.Verified)
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        assertTrue(f.switcher.previewAndRestore() is OperationResult.Verified)
         assertEquals(Present(""), f.settings[ENABLED])
     }
 
@@ -195,29 +198,33 @@ class CredentialSwitcherTest {
         // gone.pkg 已卸载，恢复时仍要原样写回
         val raw = "gone.pkg/.Old:" + X.flatten()
         val f = fixture(base.copy(enabled = Present(raw)))
-        f.switcher.switchTo(OP)
-        f.switcher.restore()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.switcher.previewAndRestore()
         assertEquals(Present(raw), f.settings[ENABLED])
     }
 
     @Test fun restoreWithoutBackupReturnsNoBackup() = runTest {
         val f = fixture()
-        assertEquals(OperationResult.NoBackup, f.switcher.restore())
+        assertEquals(OperationResult.NoBackup, f.switcher.previewAndRestore())
         assertTrue(f.settings.writes.isEmpty())
     }
 
-    @Test fun restoreNeverWritesAutofill() = runTest {
+    @Test fun restoreWritesAllThreeKeys() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
-        f.switcher.restore()
-        assertTrue(f.settings.writes.none { it.first == AUTOFILL })
+        f.switcher.apply(ChangeTarget(OP, BW_AF))
+        assertTrue(f.switcher.previewAndRestore() is OperationResult.Verified)
+        assertEquals(
+            listOf(ENABLED to base.enabled, PRIMARY to base.primary, AUTOFILL to base.autofill),
+            f.settings.writes.takeLast(3),
+        )
+        assertEquals(base.autofill, f.settings[AUTOFILL])
     }
 
     @Test fun failedRestoreKeepsBackup() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         f.settings.failWritesOn = setOf(ENABLED)
-        assertTrue(f.switcher.restore() is OperationResult.Failed)
+        assertTrue(f.switcher.previewAndRestore() is OperationResult.Failed)
         assertNotNull(f.backup)
     }
 
@@ -225,7 +232,7 @@ class CredentialSwitcherTest {
         val f = fixture()
         f.settings.connected = false
         f.settings.reconnectSucceeds = false
-        val result = f.switcher.switchTo(OP) as OperationResult.Failed
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
         assertEquals(RollbackResult.NotNeeded, result.rollback)
         assertNull(f.backup)
     }
@@ -233,7 +240,7 @@ class CredentialSwitcherTest {
     @Test fun saveFailureBeforeSwitchWritesNothing() = runTest {
         val f = fixture()
         f.failSaving()
-        val result = f.switcher.switchTo(OP) as OperationResult.Failed
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
         assertEquals(RollbackResult.NotNeeded, result.rollback)
         assertTrue(f.settings.writes.isEmpty())
         assertNull(f.backup)
@@ -242,10 +249,10 @@ class CredentialSwitcherTest {
 
     @Test fun saveFailureBeforeRestoreWritesNothing() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         val writesBefore = f.settings.writes.size
         f.failSaving()
-        assertTrue(f.switcher.restore() is OperationResult.Failed)
+        assertTrue(f.switcher.previewAndRestore() is OperationResult.Failed)
         assertEquals(writesBefore, f.settings.writes.size)
         assertNotNull(f.backup)
         assertNull(f.pendingCheck)
@@ -256,15 +263,15 @@ class CredentialSwitcherTest {
     @Test fun failedFirstSaveDoesNotBecomeTheBackup() = runTest {
         val f = fixture()
         f.failSaving()
-        assertTrue(f.switcher.switchTo(OP) is OperationResult.Failed)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Failed)
         assertTrue(f.settings.writes.isEmpty())
         // 进程没有重启，用户在系统设置里改了配置
         f.settings.stored[ENABLED] = changedElsewhere.enabled
         f.settings.stored[PRIMARY] = changedElsewhere.primary
         f.stopFailing()
-        assertTrue(f.switcher.switchTo(OP) is OperationResult.Verified)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
         assertEquals(changedElsewhere, f.backup!!.snapshot)
-        assertTrue(f.switcher.restore() is OperationResult.Verified)
+        assertTrue(f.switcher.previewAndRestore() is OperationResult.Verified)
         assertEquals(changedElsewhere.enabled, f.settings[ENABLED])
         assertEquals(changedElsewhere.primary, f.settings[PRIMARY])
     }
@@ -272,7 +279,7 @@ class CredentialSwitcherTest {
     @Test fun failedFirstSaveLeavesNothingAfterRestart() = runTest {
         val f = fixture()
         f.failSaving()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         val reopened = newStateStore(f.file.reopened())
         assertNull(reopened.load().backup)
         assertNull(reopened.load().pending)
@@ -281,28 +288,28 @@ class CredentialSwitcherTest {
     @Test fun rolledBackFirstSwitchLeavesNoBackup() = runTest {
         val f = fixture()
         f.settings.failWritesOn = setOf(PRIMARY)
-        val result = f.switcher.switchTo(OP) as OperationResult.Failed
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
         assertEquals(RollbackResult.Succeeded, result.rollback)
         // 系统设置没变，这次新建的备份不该留下
         assertNull(f.backup)
         f.settings.stored[ENABLED] = changedElsewhere.enabled
         f.settings.stored[PRIMARY] = changedElsewhere.primary
-        assertTrue(f.switcher.switchTo(OP) is OperationResult.Verified)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
         assertEquals(changedElsewhere, f.backup!!.snapshot)
     }
 
     @Test fun rolledBackLaterSwitchKeepsTheFirstBackup() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         f.settings.failWritesOn = setOf(PRIMARY)
-        assertTrue(f.switcher.switchTo(BW) is OperationResult.Failed)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = BW)) is OperationResult.Failed)
         assertEquals(base, f.backup!!.snapshot)
     }
 
     @Test fun clearFailureAfterSwitchStaysRecheckable() = runTest {
         val f = fixture()
         f.failClearing()
-        assertTrue(f.switcher.switchTo(OP) is OperationResult.Verified)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
         assertNotNull(f.pendingCheck)
         assertNotNull(newStateStore(f.file.reopened()).load().pending)
 
@@ -316,9 +323,9 @@ class CredentialSwitcherTest {
 
     @Test fun clearFailureAfterRestoreStaysRecheckable() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         f.failClearing()
-        assertTrue(f.switcher.restore() is OperationResult.Verified)
+        assertTrue(f.switcher.previewAndRestore() is OperationResult.Verified)
         assertNotNull(f.backup)
         assertNotNull(f.pendingCheck)
         assertNotNull(newStateStore(f.file.reopened()).load().pending)
@@ -349,56 +356,68 @@ class CredentialSwitcherTest {
         return CredentialSwitcher(settings, store, log) { 2000L }
     }
 
-    @Test fun switchInterruptedBetweenWritesCanBeRecheckedAndRestored() = runTest {
+    @Test fun switchInterruptedBetweenWritesBlocksRestoreUntilResolved() = runTest {
         val f = fixture()
         f.settings.beforeWrite = { if (it == PRIMARY) throw Killed() }
-        interrupted { f.switcher.switchTo(OP) }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = OP)) }
         assertEquals(setOf(X, OP), f.settings[ENABLED].components())
         assertEquals(base.primary, f.settings[PRIMARY])
-        assertEquals(PendingCheck.AfterSwitch(base, OP), f.pendingCheck)
+        assertEquals(planChange(base, ChangeTarget(passkey = OP)).copy(createdBackup = true), f.pendingCheck)
 
         val again = f.reopened()
-        val result = again.recheck() as OperationResult.Unverifiable
-        assertEquals(UnverifiableReason.MISMATCH, result.reason)
-        assertEquals(base.primary, result.actual!!.primary)
+        val result = again.recheck() as OperationResult.Mismatch
+        assertFalse(result.blockedNewChange)
+        assertEquals(base.primary, result.conflict.actual.primary)
         assertEquals(base, f.backup!!.snapshot)
 
-        assertTrue(again.restore() is OperationResult.Verified)
-        assertEquals(base.enabled, f.settings[ENABLED])
+        // 用户做出选择前，恢复也要被拦下
+        val pending = f.pendingCheck
+        val writes = f.settings.writes.size
+        val blocked = again.previewAndRestore() as OperationResult.Mismatch
+        assertTrue(blocked.blockedNewChange)
+        assertEquals(writes, f.settings.writes.size)
+        assertEquals(pending, f.pendingCheck)
+        assertEquals(base, f.backup!!.snapshot)
     }
 
     @Test fun switchInterruptedBeforeReadbackIsVerifiedOnRecheck() = runTest {
         val f = fixture()
         f.settings.beforeRead = { if (f.settings.writes.size == 2) throw Killed() }
-        interrupted { f.switcher.switchTo(OP) }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = OP)) }
         assertTrue(f.reopened().recheck() is OperationResult.Verified)
         assertNull(f.pendingCheck)
     }
 
-    @Test fun restoreInterruptedBetweenWritesCanBeRecheckedAndRetried() = runTest {
+    @Test fun restoreInterruptedBetweenWritesBlocksRetryUntilResolved() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         f.settings.beforeWrite = { if (it == PRIMARY) throw Killed() }
-        interrupted { f.switcher.restore() }
+        interrupted { f.switcher.previewAndRestore() }
         assertEquals(base.enabled, f.settings[ENABLED])
         assertEquals(Present(OP.flatten()), f.settings[PRIMARY])
 
         val again = f.reopened()
-        val result = again.recheck() as OperationResult.Unverifiable
-        assertEquals(UnverifiableReason.MISMATCH, result.reason)
+        val result = again.recheck() as OperationResult.Mismatch
+        assertFalse(result.blockedNewChange)
         assertNotNull(f.backup)
 
-        assertTrue(again.restore() is OperationResult.Verified)
-        assertEquals(base.primary, f.settings[PRIMARY])
-        assertNull(f.backup)
+        // 写了一半的恢复也要等用户选择，不能直接再恢复一次
+        val pending = f.pendingCheck
+        val writes = f.settings.writes.size
+        val blocked = again.previewAndRestore() as OperationResult.Mismatch
+        assertTrue(blocked.blockedNewChange)
+        assertEquals(ChangeKind.RESTORE, blocked.conflict.record.kind)
+        assertEquals(writes, f.settings.writes.size)
+        assertEquals(pending, f.pendingCheck)
+        assertNotNull(f.backup)
     }
 
     @Test fun restoreInterruptedBeforeReadbackIsVerifiedOnRecheck() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         val writesBefore = f.settings.writes.size
         f.settings.beforeRead = { if (f.settings.writes.size == writesBefore + 2) throw Killed() }
-        interrupted { f.switcher.restore() }
+        interrupted { f.switcher.previewAndRestore() }
         assertTrue(f.reopened().recheck() is OperationResult.Verified)
         assertNull(f.backup)
         assertNull(f.pendingCheck)
@@ -406,7 +425,7 @@ class CredentialSwitcherTest {
 
     @Test fun operationsAreRecordedInDiagnosticsLog() = runTest {
         val f = fixture()
-        f.switcher.switchTo(OP)
+        f.switcher.apply(ChangeTarget(passkey = OP))
         val messages = f.log.entries().map { it.message }
         // 读取、两次写入、读回、结果
         assertTrue(messages.size >= 5)
@@ -419,5 +438,545 @@ class CredentialSwitcherTest {
         repeat(60) { log.record("entry ${it + 1}") }
         assertEquals(50, log.entries().size)
         assertEquals("entry 11", log.entries().first().message)
+    }
+
+    @Test fun killedAfterWritesBeforeUndoIsSavedCanStillBeUndone() = runTest {
+        val f = fixture()
+        f.settings.beforeRead = { if (f.settings.writes.size == 2) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = OP)) }
+        val again = f.reopened()
+        assertEquals(ChangeKind.PASSKEY, (again.recheck() as OperationResult.Verified).kind)
+        assertNotNull(f.store.load().undo)
+        assertEquals(ChangeKind.UNDO, (again.undo() as OperationResult.Verified).kind)
+        assertEquals(base.enabled, f.settings[ENABLED])
+        assertEquals(base.primary, f.settings[PRIMARY])
+    }
+
+    @Test fun halfWrittenUnifyBlocksTheNextChange() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        val writes = f.settings.writes.size
+        val result = f.reopened().apply(ChangeTarget(passkey = BW)) as OperationResult.Mismatch
+        assertTrue(result.blockedNewChange)
+        assertEquals(ChangeKind.UNIFY, result.conflict.record.kind)
+        assertEquals(Present(OP.flatten()), result.conflict.actual.primary)
+        assertEquals(base.autofill, result.conflict.actual.autofill)
+        assertEquals(writes, f.settings.writes.size)
+        assertNotNull(f.pendingCheck)
+    }
+
+    @Test fun autofillChangeWritesOnlyAutofill() = runTest {
+        val f = fixture()
+        val result = f.switcher.apply(ChangeTarget(autofill = BW_AF)) as OperationResult.Verified
+        assertEquals(ChangeKind.AUTOFILL, result.kind)
+        assertEquals(listOf(AUTOFILL to Present(BW_AF.flatten())), f.settings.writes)
+        assertEquals(listOf(AUTOFILL), f.store.load().undo!!.changes.map { it.key })
+    }
+
+    @Test fun autofillCheckAcceptsShortForm() = runTest {
+        val f = fixture()
+        // 模拟系统把完整格式读回成短格式
+        f.settings.readOverride = { key, value ->
+            if (key == AUTOFILL && value == Present(BW_AF.flatten())) Present("com.x8bit.bitwarden/.Autofill") else value
+        }
+        assertTrue(f.switcher.apply(ChangeTarget(autofill = BW_AF)) is OperationResult.Verified)
+    }
+
+    @Test fun unifyIsOneChangeAndOneUndo() = runTest {
+        val f = fixture()
+        assertEquals(ChangeKind.UNIFY, (f.switcher.apply(ChangeTarget(OP, BW_AF)) as OperationResult.Verified).kind)
+        assertEquals(ChangeKind.UNDO, (f.switcher.undo() as OperationResult.Verified).kind)
+        assertEquals(base, f.switcher.readCurrent())
+    }
+
+    @Test fun undoOnlyOnce() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        assertTrue(f.switcher.undo() is OperationResult.Verified)
+        assertEquals(OperationResult.NothingToUndo, f.switcher.undo())
+    }
+
+    @Test fun newChangeReplacesUndoRecord() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.switcher.apply(ChangeTarget(passkey = BW))
+        assertTrue(f.switcher.undo() is OperationResult.Verified)
+        assertEquals(Present(OP.flatten()), f.settings[PRIMARY])
+        assertEquals(setOf(X, OP), f.settings[ENABLED].components())
+    }
+
+    @Test fun undoAfterChangeElsewhereWritesNothingAndClearsRecord() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.settings.stored[PRIMARY] = Present(BW.flatten())
+        val writes = f.settings.writes.size
+        assertTrue(f.switcher.undo() is OperationResult.ChangedElsewhere)
+        assertEquals(writes, f.settings.writes.size)
+        assertNull(f.store.load().undo)
+    }
+
+    @Test fun undoRefusesWhenAProviderWasEnabledElsewhere() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        assertEquals(Present("${X.flatten()}:${OP.flatten()}"), f.settings[ENABLED])
+        f.settings.stored[ENABLED] = Present("${X.flatten()}:${OP.flatten()}:${BW.flatten()}")
+        val writes = f.settings.writes.size
+        assertTrue(f.switcher.undo() is OperationResult.ChangedElsewhere)
+        assertEquals(writes, f.settings.writes.size)
+        assertTrue(BW in f.settings[ENABLED].components())
+        assertNull(f.store.load().undo)
+    }
+
+    @Test fun undoToleratesReorderedList() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.settings.stored[ENABLED] = Present("${OP.flatten()}:${X.flatten()}")
+        assertEquals(ChangeKind.UNDO, (f.switcher.undo() as OperationResult.Verified).kind)
+    }
+
+    @Test fun undoIgnoresChangesToUninvolvedKeys() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.settings.stored[AUTOFILL] = Present(BW_AF.flatten())
+        assertEquals(ChangeKind.UNDO, (f.switcher.undo() as OperationResult.Verified).kind)
+    }
+
+    @Test fun undoWritesRawBeforeValuesVerbatim() = runTest {
+        val raw = Present("gone.pkg/.Old:${X.flatten()}")
+        val f = fixture(base.copy(enabled = raw))
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        assertTrue(f.switcher.undo() is OperationResult.Verified)
+        assertEquals(raw, f.settings[ENABLED])
+    }
+
+    @Test fun noChangeKeepsStoreUntouched() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        val before = f.store.load()
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.NoChange)
+        assertEquals(before, f.store.load())
+    }
+
+    @Test fun restoreClearsBackupAndUndo() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.switcher.apply(ChangeTarget(autofill = BW_AF))
+        assertEquals(ChangeKind.RESTORE, (f.switcher.previewAndRestore() as OperationResult.Verified).kind)
+        assertEquals(base, f.switcher.readCurrent())
+        assertNull(f.backup)
+        assertNull(f.store.load().undo)
+        assertNull(f.pendingCheck)
+    }
+
+    @Test fun alreadyRestoredWritesNothingAndClearsBackup() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.settings.stored[ENABLED] = base.enabled
+        f.settings.stored[PRIMARY] = base.primary
+        val writes = f.settings.writes.size
+        assertEquals(OperationResult.AlreadyRestored, f.switcher.previewAndRestore())
+        assertEquals(writes, f.settings.writes.size)
+        assertNull(f.backup)
+        assertNull(f.store.load().undo)
+    }
+
+    @Test fun restoreChecksAllThreeKeysNotOnlyWrittenOnes() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.settings.beforeWrite = { if (it == PRIMARY) f.settings.stored[AUTOFILL] = Present(BW_AF.flatten()) }
+        val result = f.switcher.previewAndRestore() as OperationResult.Mismatch
+        assertFalse(result.blockedNewChange)
+        assertNotNull(f.backup)
+        assertTrue(f.settings.writes.none { it.first == AUTOFILL })
+    }
+
+    @Test fun finalizeCommitFailureKeepsRecheckEntry() = runTest {
+        val f = fixture()
+        f.failClearing()
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
+        assertNotNull(f.pendingCheck)
+        assertNull(f.store.load().undo)
+        f.stopFailing()
+        val writes = f.settings.writes.size
+        assertTrue(f.switcher.recheck() is OperationResult.Verified)
+        assertNotNull(f.store.load().undo)
+        assertEquals(writes, f.settings.writes.size)
+    }
+
+    @Test fun newChangeAfterVerifiablePendingFinalizesItFirst() = runTest {
+        val f = fixture()
+        f.settings.beforeRead = { if (f.settings.writes.size == 2) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = OP)) }
+        val result = f.reopened().apply(ChangeTarget(autofill = BW_AF)) as OperationResult.Verified
+        assertEquals(ChangeKind.AUTOFILL, result.kind)
+        assertEquals(base, f.backup!!.snapshot)
+        val undo = f.store.load().undo!!
+        assertEquals(ChangeKind.AUTOFILL, undo.kind)
+        assertEquals(listOf(AUTOFILL), undo.changes.map { it.key })
+    }
+
+    @Test fun newChangeAfterNothingWrittenClearsRecordAndContinues() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == ENABLED) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = OP)) }
+        assertNotNull(f.pendingCheck)
+        val result = f.reopened().apply(ChangeTarget(passkey = BW)) as OperationResult.Verified
+        assertEquals(ChangeKind.PASSKEY, result.kind)
+    }
+
+    @Test fun interruptedFirstChangeLeavesNoStaleBackup() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == ENABLED) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = OP)) }
+        assertNotNull(f.backup)
+        assertTrue(f.pendingCheck!!.createdBackup)
+
+        val again = f.reopened()
+        assertTrue(again.apply(ChangeTarget(passkey = X)) is OperationResult.NoChange)
+        assertNull(f.pendingCheck)
+        assertNull(f.backup)
+
+        f.settings.stored[ENABLED] = changedElsewhere.enabled
+        f.settings.stored[PRIMARY] = changedElsewhere.primary
+        assertTrue(again.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
+        assertEquals(changedElsewhere, f.backup!!.snapshot)
+        assertTrue(again.previewAndRestore() is OperationResult.Verified)
+        assertEquals(changedElsewhere, again.readCurrent())
+    }
+
+    @Test fun interruptedLaterChangeKeepsEarlierBackup() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.settings.beforeWrite = { if (it == ENABLED) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = BW)) }
+        assertTrue(f.reopened().apply(ChangeTarget(autofill = BW_AF)) is OperationResult.Verified)
+        assertEquals(base, f.backup!!.snapshot)
+    }
+
+    @Test fun interruptedUndoOfFirstChangeKeepsBackup() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.settings.beforeWrite = { if (it == ENABLED) throw Killed() }
+        interrupted { f.switcher.undo() }
+        assertTrue(f.reopened().apply(ChangeTarget(autofill = BW_AF)) is OperationResult.Verified)
+        // 系统仍是第一次改动之后的样子，备份还要用
+        assertEquals(base, f.backup!!.snapshot)
+    }
+
+    @Test fun interruptedRevertThatWroteNothingKeepsBackup() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        val again = f.reopened()
+        // 撤回记录已落盘，但一项都没写进去
+        val revert = planBackTo(again.readCurrent(), f.pendingCheck!!, ChangeKind.REVERT)
+        assertTrue(revert.createdBackup)
+        assertTrue(f.store.commit(f.store.load().copy(pending = revert)))
+        assertTrue(again.apply(ChangeTarget(passkey = BW)) is OperationResult.Verified)
+        // 备份必须还是使用本 App 之前的值
+        assertEquals(base, f.backup!!.snapshot)
+    }
+
+    @Test fun clearingAStaleRecordThatFailsStopsTheNewChange() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.settings.beforeWrite = { if (it == ENABLED) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = BW)) }
+        val writes = f.settings.writes.size
+        f.failClearing()
+        assertTrue(f.reopened().apply(ChangeTarget(autofill = BW_AF)) is OperationResult.Failed)
+        assertEquals(writes, f.settings.writes.size)
+        assertNotNull(f.pendingCheck)
+    }
+
+    @Test fun unreadableStateBlocksNewChange() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == ENABLED) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = OP)) }
+        f.settings.connected = false
+        f.settings.reconnectSucceeds = false
+        val result = f.reopened().apply(ChangeTarget(passkey = BW)) as OperationResult.Failed
+        assertEquals(RollbackResult.NotNeeded, result.rollback)
+        assertNotNull(f.pendingCheck)
+        assertTrue(f.settings.writes.isEmpty())
+    }
+
+    @Test fun v1SwitchRecordChecksOnlyPasskeyKeys() = runTest {
+        val f = fixture(
+            CredentialSnapshot(Present("$GMS:$KP"), Present(KP), Present(BW_AF.flatten())),
+            file = mapOf("backup" to V1_BACKUP, "pending_check" to V1_PENDING_SWITCH),
+        )
+        assertEquals(ChangeKind.PASSKEY, (f.switcher.recheck() as OperationResult.Verified).kind)
+        assertEquals(listOf(ENABLED, PRIMARY), f.store.load().undo!!.changes.map { it.key })
+    }
+
+    @Test fun v1RestoreRecordFinalizesLikeRestore() = runTest {
+        val f = fixture(V1_MODEL, file = mapOf("backup" to V1_BACKUP, "pending_check" to V1_PENDING_RESTORE))
+        assertEquals(ChangeKind.RESTORE, (f.switcher.recheck() as OperationResult.Verified).kind)
+        assertNull(f.backup)
+        assertNull(f.store.load().undo)
+    }
+
+    @Test fun v1RestoreRecordMismatchCannotRevert() = runTest {
+        val f = fixture(
+            V1_MODEL.copy(primary = Present(KP)),
+            file = mapOf("backup" to V1_BACKUP, "pending_check" to V1_PENDING_RESTORE),
+        )
+        val result = f.switcher.recheck() as OperationResult.Mismatch
+        assertFalse(result.conflict.record.canRevert)
+    }
+
+    @Test fun previewListsEachKeyAndBackupTime() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        val writes = f.settings.writes.size
+        // 时间取自备份，不是重开后的当前时间
+        val result = f.reopened().previewRestore() as OperationResult.ConfirmRestore
+        assertFalse(result.changedSincePreview)
+        val preview = result.preview
+        assertEquals(1000L, preview.backupAtMillis)
+        assertEquals(listOf(ENABLED, PRIMARY, AUTOFILL), preview.rows.map { it.key })
+        assertEquals(listOf(true, true, false), preview.rows.map { it.changes })
+        assertEquals(listOf(base.enabled, base.primary, base.autofill), preview.rows.map { it.target })
+        assertEquals(f.switcher.readCurrent(), preview.current)
+        assertEquals(writes, f.settings.writes.size)
+        assertNotNull(f.backup)
+    }
+
+    @Test fun previewWithNothingToRestoreClearsBackup() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        f.settings.stored[ENABLED] = base.enabled
+        f.settings.stored[PRIMARY] = base.primary
+        val writes = f.settings.writes.size
+        assertEquals(OperationResult.AlreadyRestored, f.switcher.previewRestore())
+        assertEquals(writes, f.settings.writes.size)
+        assertNull(f.backup)
+        assertNull(f.store.load().undo)
+    }
+
+    @Test fun previewWithoutBackupIsNoBackup() = runTest {
+        val f = fixture()
+        assertEquals(OperationResult.NoBackup, f.switcher.previewRestore())
+        assertTrue(f.settings.writes.isEmpty())
+    }
+
+    @Test fun previewAfterInterruptedFirstChangeIsAlreadyRestored() = runTest {
+        // 备份是收尾时清掉的，不是丢失，所以不报 NoBackup
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == ENABLED) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = OP)) }
+        assertNotNull(f.backup)
+        assertEquals(OperationResult.AlreadyRestored, f.reopened().previewRestore())
+        assertTrue(f.settings.writes.isEmpty())
+        assertNull(f.backup)
+        assertNull(f.pendingCheck)
+    }
+
+    @Test fun previewIsBlockedByUnresolvedRecord() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        val pending = f.pendingCheck
+        val writes = f.settings.writes.size
+        val result = f.reopened().previewRestore() as OperationResult.Mismatch
+        assertTrue(result.blockedNewChange)
+        assertEquals(ChangeKind.UNIFY, result.conflict.record.kind)
+        assertEquals(writes, f.settings.writes.size)
+        assertEquals(pending, f.pendingCheck)
+        assertEquals(base, f.backup!!.snapshot)
+    }
+
+    @Test fun confirmingAStalePreviewAsksAgain() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        val first = (f.switcher.previewRestore() as OperationResult.ConfirmRestore).preview
+        f.settings.stored[AUTOFILL] = Present(BW_AF.flatten())
+        val writes = f.settings.writes.size
+        val again = f.switcher.restore(first.current) as OperationResult.ConfirmRestore
+        assertTrue(again.changedSincePreview)
+        assertEquals(listOf(true, true, true), again.preview.rows.map { it.changes })
+        assertEquals(writes, f.settings.writes.size)
+        assertEquals(ChangeKind.RESTORE, (f.switcher.restore(again.preview.current) as OperationResult.Verified).kind)
+        assertEquals(base, f.switcher.readCurrent())
+    }
+
+    @Test fun confirmingAfterChangedBackElsewhereIsAlreadyRestored() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        val preview = (f.switcher.previewRestore() as OperationResult.ConfirmRestore).preview
+        f.settings.stored[ENABLED] = base.enabled
+        f.settings.stored[PRIMARY] = base.primary
+        val writes = f.settings.writes.size
+        assertEquals(OperationResult.AlreadyRestored, f.switcher.restore(preview.current))
+        assertEquals(writes, f.settings.writes.size)
+        assertNull(f.backup)
+        assertNull(f.store.load().undo)
+    }
+
+    @Test fun confirmingIsBlockedByUnresolvedRecord() = runTest {
+        // 预览之后又有改动写了一半，确认时不能按旧预览写入
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        val preview = (f.switcher.previewRestore() as OperationResult.ConfirmRestore).preview
+        f.settings.beforeWrite = { if (it == PRIMARY) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(passkey = BW)) }
+        val pending = f.pendingCheck
+        val writes = f.settings.writes.size
+        val result = f.reopened().restore(preview.current) as OperationResult.Mismatch
+        assertTrue(result.blockedNewChange)
+        assertEquals(ChangeKind.PASSKEY, result.conflict.record.kind)
+        assertEquals(writes, f.settings.writes.size)
+        assertEquals(pending, f.pendingCheck)
+        assertEquals(base, f.backup!!.snapshot)
+    }
+
+    @Test fun revertAfterHalfWrittenUnifyRestoresAllThreeKeys() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = BW))           // 先有一条撤销记录
+        val before = f.switcher.readCurrent()
+        val undoBefore = f.store.load().undo
+        val backupBefore = f.backup
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        val again = f.reopened()
+        assertTrue(again.apply(ChangeTarget(passkey = X)) is OperationResult.Mismatch)
+        assertEquals(ChangeKind.REVERT, (again.revertPending() as OperationResult.Verified).kind)
+        assertEquals(before, again.readCurrent())
+        assertNull(f.pendingCheck)
+        assertEquals(undoBefore, f.store.load().undo)
+        // 备份是更早那次改动建的，撤回后仍要保留
+        assertEquals(backupBefore, f.backup)
+    }
+
+    @Test fun revertOfFirstChangeDropsTheBackupItCreated() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        assertTrue(f.pendingCheck!!.createdBackup)
+        val again = f.reopened()
+        assertTrue(again.apply(ChangeTarget(passkey = X)) is OperationResult.Mismatch)
+        assertEquals(ChangeKind.REVERT, (again.revertPending() as OperationResult.Verified).kind)
+        assertEquals(base, again.readCurrent())
+        // 备份是被撤回的操作新建的，要一起清除
+        assertNull(f.backup)
+        assertNull(f.pendingCheck)
+    }
+
+    @Test fun revertOfInterruptedUndoKeepsBackup() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        val afterChange = f.switcher.readCurrent()
+        f.settings.beforeWrite = { if (it == PRIMARY) throw Killed() }
+        interrupted { f.switcher.undo() }
+        val again = f.reopened()
+        assertTrue(again.apply(ChangeTarget(passkey = BW)) is OperationResult.Mismatch)
+        assertEquals(ChangeKind.REVERT, (again.revertPending() as OperationResult.Verified).kind)
+        // 撤回的是撤销，系统回到第一次改动之后，备份还要用
+        assertEquals(afterChange, again.readCurrent())
+        assertEquals(base, f.backup!!.snapshot)
+    }
+
+    @Test fun revertWhenAlreadyBackClearsRecord() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        f.settings.stored[ENABLED] = base.enabled
+        f.settings.stored[PRIMARY] = base.primary
+        val writes = f.settings.writes.size
+        assertEquals(ChangeKind.REVERT, (f.reopened().revertPending() as OperationResult.Verified).kind)
+        assertEquals(writes, f.settings.writes.size)
+        assertNull(f.pendingCheck)
+        // 不需要写入时，也要清除统一新建的备份
+        assertNull(f.backup)
+    }
+
+    @Test fun revertInterruptedCanBeRechecked() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        val again = f.reopened()
+        var attempts = 0
+        f.settings.beforeWrite = { if (++attempts == 2) throw Killed() }
+        interrupted { again.revertPending() }
+        // 重新核对的是撤回本身，不是原操作
+        assertEquals(ChangeKind.REVERT, f.pendingCheck!!.kind)
+        when (val result = f.reopened().recheck()) {
+            is OperationResult.Verified -> assertEquals(ChangeKind.REVERT, result.kind)
+            is OperationResult.Mismatch -> assertEquals(ChangeKind.REVERT, result.conflict.record.kind)
+            else -> throw AssertionError("unexpected $result")
+        }
+    }
+
+    @Test fun revertIsRefusedForV1RestoreRecord() = runTest {
+        val f = fixture(
+            V1_MODEL.copy(primary = Present(KP)),
+            file = mapOf("backup" to V1_BACKUP, "pending_check" to V1_PENDING_RESTORE),
+        )
+        val pending = f.pendingCheck
+        assertNotNull(pending)
+        val result = f.switcher.revertPending() as OperationResult.Failed
+        assertEquals("这条记录没有操作之前的值，无法恢复到操作之前", result.cause)
+        assertEquals(RollbackResult.NotNeeded, result.rollback)
+        assertTrue(f.settings.writes.isEmpty())
+        assertEquals(pending, f.pendingCheck)
+    }
+
+    @Test fun revertWithoutRecordIsNothingToCheck() = runTest {
+        val f = fixture()
+        assertEquals(OperationResult.NothingToCheck, f.switcher.revertPending())
+        assertTrue(f.settings.writes.isEmpty())
+    }
+
+    @Test fun acceptClearsRecordWithoutWriting() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        val again = f.reopened()
+        val mismatch = again.recheck() as OperationResult.Mismatch
+        val writes = f.settings.writes.size
+        assertTrue(acceptPendingChange(f.store, f.log, mismatch.conflict.actual))
+        assertNull(f.pendingCheck)
+        // 系统已被改了一部分，备份仍是有效的恢复点
+        assertEquals(base, f.backup!!.snapshot)
+        assertEquals(writes, f.settings.writes.size)
+        assertTrue(again.apply(ChangeTarget(passkey = BW)) is OperationResult.Verified)
+    }
+
+    @Test fun acceptKeepsUndoRecord() = runTest {
+        val f = fixture()
+        f.switcher.apply(ChangeTarget(passkey = BW))
+        val undo = f.store.load().undo
+        assertNotNull(undo)
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        val mismatch = f.reopened().recheck() as OperationResult.Mismatch
+        assertTrue(acceptPendingChange(f.store, f.log, mismatch.conflict.actual))
+        assertNull(f.pendingCheck)
+        assertEquals(undo, f.store.load().undo)
+    }
+
+    @Test fun acceptAfterNothingWrittenDropsTheBackupItCreated() = runTest {
+        val f = fixture()
+        // 模拟系统静默忽略写入
+        f.settings.readOverride = { key, _ -> base[key] }
+        val mismatch = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Mismatch
+        assertEquals(base, mismatch.conflict.actual)
+        assertTrue(acceptPendingChange(f.store, f.log, mismatch.conflict.actual))
+        assertNull(f.backup)
+        assertNull(f.pendingCheck)
+    }
+
+    @Test fun acceptThatIsNotPersistedKeepsRecord() = runTest {
+        val f = fixture()
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        val mismatch = f.reopened().recheck() as OperationResult.Mismatch
+        val pending = f.pendingCheck
+        f.failClearing()
+        assertFalse(acceptPendingChange(f.store, f.log, mismatch.conflict.actual))
+        assertEquals(pending, f.pendingCheck)
+        assertNotNull(f.backup)
     }
 }

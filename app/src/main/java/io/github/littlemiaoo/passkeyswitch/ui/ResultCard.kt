@@ -18,7 +18,6 @@ import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
 import io.github.littlemiaoo.passkeyswitch.core.OperationResult
 import io.github.littlemiaoo.passkeyswitch.core.RollbackResult
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue
-import io.github.littlemiaoo.passkeyswitch.core.UnverifiableReason
 import io.github.littlemiaoo.passkeyswitch.core.tokens
 
 /** 只报告设置是否已核对，不声称通行密钥一定可用。 */
@@ -35,7 +34,7 @@ fun ResultCard(
     val ok = result is OperationResult.Verified
     val colors = when {
         ok -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-        result is OperationResult.Failed || result is OperationResult.Unverifiable ->
+        result is OperationResult.Failed || result is OperationResult.Unverifiable || result is OperationResult.Mismatch ->
             CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
         else -> CardDefaults.cardColors()
     }
@@ -93,12 +92,10 @@ fun ResultCard(
                     Text(stringResource(R.string.failure_feedback_hint))
                 }
 
-                is OperationResult.Unverifiable -> {
+                is OperationResult.Unverifiable, is OperationResult.Mismatch -> {
                     Title(R.string.result_unverifiable)
-                    val actual = result.actual
-                    if (result.reason == UnverifiableReason.CONNECTION_LOST || actual == null) {
-                        Text(stringResource(R.string.recheck_hint))
-                    } else {
+                    if (result is OperationResult.Mismatch) {
+                        val actual = result.conflict.actual
                         Text(
                             stringResource(
                                 R.string.mismatch_actual,
@@ -106,6 +103,8 @@ fun ResultCard(
                                 actual.enabled.tokens().joinToString("、") { nameOf(it) }.ifEmpty { nameOf(null) },
                             ),
                         )
+                    } else {
+                        Text(stringResource(R.string.recheck_hint))
                     }
                     FilledTonalButton(onClick = onRecheck, enabled = !state.busy) {
                         Text(stringResource(R.string.action_recheck))
@@ -113,9 +112,15 @@ fun ResultCard(
                     Text(stringResource(R.string.failure_feedback_hint))
                 }
 
+                is OperationResult.NoChange -> Text(stringResource(R.string.result_no_change))
+                OperationResult.AlreadyRestored -> Text(stringResource(R.string.result_already_restored))
+                OperationResult.NothingToUndo -> Text(stringResource(R.string.result_nothing_to_undo))
+                is OperationResult.ChangedElsewhere -> Text(stringResource(R.string.result_changed_elsewhere))
                 OperationResult.NoBackup -> Text(stringResource(R.string.no_backup))
                 OperationResult.TargetUnavailable -> Text(stringResource(R.string.target_unavailable))
                 OperationResult.NothingToCheck -> Text(stringResource(R.string.result_nothing_to_check))
+                // 恢复入口隐藏期间不会出现
+                is OperationResult.ConfirmRestore -> Unit
             }
         }
     }

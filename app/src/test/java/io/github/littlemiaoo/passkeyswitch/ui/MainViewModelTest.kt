@@ -6,7 +6,9 @@ import io.github.littlemiaoo.passkeyswitch.core.AuthInputs
 import io.github.littlemiaoo.passkeyswitch.core.AuthStep
 import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
+import io.github.littlemiaoo.passkeyswitch.core.ChangeTarget
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpener
+import io.github.littlemiaoo.passkeyswitch.core.Conflict
 import io.github.littlemiaoo.passkeyswitch.core.CredentialKey
 import io.github.littlemiaoo.passkeyswitch.core.CredentialSnapshot
 import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsLog
@@ -23,6 +25,7 @@ import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Present
 import io.github.littlemiaoo.passkeyswitch.core.ShizukuState
 import io.github.littlemiaoo.passkeyswitch.core.X
 import io.github.littlemiaoo.passkeyswitch.core.fakeSettingsOf
+import io.github.littlemiaoo.passkeyswitch.core.planChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -407,15 +410,15 @@ class MainViewModelTest {
         val failed = OperationResult.Failed("x", io.github.littlemiaoo.passkeyswitch.core.RollbackResult.NotNeeded)
         assertTrue(showRecheckEntry(pending.copy(result = failed)))
         assertTrue(showRecheckEntry(pending.copy(result = OperationResult.NoBackup)))
-        val unverifiable = OperationResult.Unverifiable(
-            io.github.littlemiaoo.passkeyswitch.core.UnverifiableReason.CONNECTION_LOST, null,
-        )
-        assertFalse(showRecheckEntry(pending.copy(result = unverifiable)))
+        val record = planChange(base, ChangeTarget(passkey = OP))
+        assertFalse(showRecheckEntry(pending.copy(result = OperationResult.Unverifiable(record))))
+        val mismatch = OperationResult.Mismatch(Conflict(record, base), blockedNewChange = false)
+        assertFalse(showRecheckEntry(pending.copy(result = mismatch)))
         assertFalse(showRecheckEntry(MainUiState(hasPendingCheck = false, result = failed)))
     }
 
     @Test fun pendingCheckSurvivesAnotherFailedOperation() = scope.runTest {
-        store.commit(PersistedState(pending = io.github.littlemiaoo.passkeyswitch.core.PendingCheck.AfterSwitch(base, OP)))
+        store.commit(PersistedState(pending = planChange(base, ChangeTarget(passkey = OP))))
         settings.stored[CredentialKey.ENABLED] = Present(X.flatten() + ":" + OP.flatten())
         settings.stored[CredentialKey.PRIMARY] = Present(OP.flatten())
         val vm = viewModel()
@@ -430,7 +433,7 @@ class MainViewModelTest {
         vm.onRecheckClicked()
         advanceUntilIdle()
         assertTrue(vm.state.value.result is OperationResult.Verified)
-        assertEquals(OP, vm.state.value.resultTarget)
+        assertNull(vm.state.value.resultTarget)
         assertFalse(showRecheckEntry(vm.state.value))
     }
 

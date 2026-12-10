@@ -97,10 +97,8 @@ fun MainScreen(
                 onOpenDeveloperSettings = actions.onOpenDeveloperSettings,
             )
 
+            // 恢复会写三项（含密码填充），没有预览确认前不开放
             Column {
-                TextButton(onClick = actions.onRestore, enabled = !state.busy) {
-                    Text(stringResource(R.string.action_restore))
-                }
                 if (showRecheckEntry(state)) {
                     TextButton(onClick = actions.onRecheck, enabled = !state.busy) {
                         Text(stringResource(R.string.action_recheck))
@@ -152,7 +150,7 @@ private fun Title(debugMenu: List<DebugMenuItem>) {
 
 /** 「无法核对」的结果卡片已带同一个按钮时不重复显示。 */
 internal fun showRecheckEntry(state: MainUiState): Boolean =
-    state.hasPendingCheck && state.result !is OperationResult.Unverifiable
+    state.hasPendingCheck && state.result !is OperationResult.Unverifiable && state.result !is OperationResult.Mismatch
 
 @Composable
 private fun CurrentSettings(state: MainUiState, onReadCurrent: () -> Unit, onOpenAutofillSettings: () -> Unit) {

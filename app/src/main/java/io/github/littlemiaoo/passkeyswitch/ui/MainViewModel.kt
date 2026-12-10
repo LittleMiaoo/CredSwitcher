@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import io.github.littlemiaoo.passkeyswitch.BuildVariantHooks
 import io.github.littlemiaoo.passkeyswitch.core.AuthInputs
 import io.github.littlemiaoo.passkeyswitch.core.AuthStep
+import io.github.littlemiaoo.passkeyswitch.core.ChangeKind
+import io.github.littlemiaoo.passkeyswitch.core.ChangeTarget
 import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpener
@@ -15,7 +17,6 @@ import io.github.littlemiaoo.passkeyswitch.core.DeviceInfo
 import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsLog
 import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsReport
 import io.github.littlemiaoo.passkeyswitch.core.OperationResult
-import io.github.littlemiaoo.passkeyswitch.core.PendingCheck
 import io.github.littlemiaoo.passkeyswitch.core.PrivilegedSettings
 import io.github.littlemiaoo.passkeyswitch.core.ProviderEntry
 import io.github.littlemiaoo.passkeyswitch.core.ProviderSource
@@ -129,7 +130,7 @@ class MainViewModel(
             }
             return
         }
-        perform(Request(UserAction.RESTORE))
+        // 恢复会写三项（含密码填充），没有预览确认前不开放
     }
 
     fun onRecheckClicked() = perform(Request(UserAction.RECHECK))
@@ -231,7 +232,6 @@ class MainViewModel(
         val settings = hooks.decorate(raw)
         val action = request.action
         val target = request.target
-        val pendingBefore = store.load().pending
         var snapshot: CredentialSnapshot? = null
         val result: OperationResult? = try {
             val switcher = CredentialSwitcher(settings, store, log, clock)
@@ -247,10 +247,10 @@ class MainViewModel(
                         log.record("目标 ${wanted.flatten()} 已不在提供方列表里，未写入")
                         OperationResult.TargetUnavailable
                     } else {
-                        switcher.switchTo(wanted)
+                        switcher.apply(ChangeTarget(passkey = wanted))
                     }
                 }
-                UserAction.RESTORE -> switcher.restore()
+                UserAction.RESTORE -> switcher.previewRestore()
                 UserAction.RECHECK -> switcher.recheck()
             }
         } catch (e: CancellationException) {
@@ -263,16 +263,12 @@ class MainViewModel(
         }
         when (result) {
             is OperationResult.Verified -> snapshot = result.snapshot
-            is OperationResult.Unverifiable -> snapshot = result.actual
+            is OperationResult.NoChange -> snapshot = result.snapshot
+            is OperationResult.Mismatch -> snapshot = result.conflict.actual
             else -> Unit
         }
-        val isRestore = action == UserAction.RESTORE ||
-            (action == UserAction.RECHECK && pendingBefore is PendingCheck.AfterRestore)
-        val resultTarget = when {
-            action == UserAction.SWITCH -> target
-            action == UserAction.RECHECK && pendingBefore is PendingCheck.AfterSwitch -> pendingBefore.target
-            else -> null
-        }
+        val isRestore = action == UserAction.RESTORE || (result as? OperationResult.Verified)?.kind == ChangeKind.RESTORE
+        val resultTarget = if (action == UserAction.SWITCH) target else null
         val persisted = store.load()
         mutableState.update { state ->
             state.copy(

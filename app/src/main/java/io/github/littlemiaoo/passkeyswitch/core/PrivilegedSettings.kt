@@ -3,7 +3,7 @@ package io.github.littlemiaoo.passkeyswitch.core
 interface PrivilegedSettings {
     suspend fun read(key: CredentialKey): SettingValue
 
-    /** Unset 表示删除该项；不可写的键抛 IllegalArgumentException。 */
+    /** Unset 表示删除该项。 */
     suspend fun write(key: CredentialKey, value: SettingValue)
     suspend fun reconnect(): Boolean
     fun close()
@@ -15,7 +15,6 @@ class ShellPrivilegedSettings(private val shell: ShellExecutor, private val user
         parseSettingsGetOutput(exec(command("get", "secure", key.settingName)).stdout)
 
     override suspend fun write(key: CredentialKey, value: SettingValue) {
-        require(key.writable) { "${key.settingName} is read-only" }
         when (value) {
             SettingValue.Unset -> exec(command("delete", "secure", key.settingName))
             is SettingValue.Present -> exec(command("put", "secure", key.settingName, value.raw))

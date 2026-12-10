@@ -11,9 +11,11 @@ interface KeyValueFile {
  * 整个进程只能有一个实例。
  */
 class ConfirmedStateStore(private val file: KeyValueFile) : StateStore {
+    // 三个键各自解码，一个损坏不影响另外两个
     private var confirmed: PersistedState = PersistedState(
         backup = file.read(KEY_BACKUP)?.let(StateCodec::decodeBackup),
-        pending = file.read(KEY_PENDING)?.let(StateCodec::decodePending),
+        pending = file.read(KEY_PENDING)?.let(StateCodec::decodePendingRecord),
+        undo = file.read(KEY_UNDO)?.let(StateCodec::decodeRecord),
     )
 
     @Synchronized
@@ -32,11 +34,13 @@ class ConfirmedStateStore(private val file: KeyValueFile) : StateStore {
 
     private fun encode(state: PersistedState): Map<String, String?> = mapOf(
         KEY_BACKUP to state.backup?.let(StateCodec::encodeBackup),
-        KEY_PENDING to state.pending?.let(StateCodec::encodePending),
+        KEY_PENDING to state.pending?.let(StateCodec::encodeRecord),
+        KEY_UNDO to state.undo?.let(StateCodec::encodeRecord),
     )
 
     private companion object {
         const val KEY_BACKUP = "backup"
         const val KEY_PENDING = "pending_check"
+        const val KEY_UNDO = "undo"
     }
 }

@@ -76,7 +76,7 @@ class ShellRoundTripTest {
     @Test fun commandLineRejectsAnythingOutsideTheWhitelist() {
         assertThrows(IllegalArgumentException::class.java) { buildSettingsCommandLine(listOf("echo", "ok")) }
         assertThrows(IllegalArgumentException::class.java) {
-            buildSettingsCommandLine(listOf("settings", "--user", "0", "put", "secure", "autofill_service", "x"))
+            buildSettingsCommandLine(listOf("settings", "--user", "0", "put", "secure", "android_id", "x"))
         }
     }
 
@@ -98,11 +98,12 @@ class ShellRoundTripTest {
                 newStateStore(), DiagnosticsLog({ 0L }),
             ) { 0L }
 
-            assertTrue(switcher.switchTo(OP) is OperationResult.Verified)
+            assertTrue(switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
             assertEquals(OP.flatten(), table["credential_service_primary"])
             assertTrue(table.getValue("credential_service").startsWith(odd))
 
-            assertTrue(switcher.restore() is OperationResult.Verified)
+            val preview = switcher.previewRestore() as OperationResult.ConfirmRestore
+            assertTrue(switcher.restore(preview.preview.current) is OperationResult.Verified)
             assertEquals(initial, table)
         }
     }

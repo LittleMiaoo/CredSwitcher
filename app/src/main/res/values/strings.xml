@@ -33,6 +33,10 @@
     <string name="result_restore_failed">恢复失败</string>
     <string name="result_read_failed">读取失败</string>
     <string name="result_nothing_to_check">没有需要核对的操作</string>
+    <string name="result_no_change">已经是这个设置，没有修改</string>
+    <string name="result_already_restored">已经是使用本 App 之前的设置</string>
+    <string name="result_nothing_to_undo">没有可以撤销的改动</string>
+    <string name="result_changed_elsewhere">设置已在别处被改动，未撤销</string>
     <string name="rollback_succeeded">已撤回本次修改</string>
     <string name="rollback_failed">撤回也失败了：%s</string>
     <string name="rollback_unreadable">已尝试撤回，但没能读回确认是否生效。请重新打开无线调试后点「重新核对」。</string>

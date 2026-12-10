@@ -2,7 +2,6 @@ package io.github.littlemiaoo.passkeyswitch.core
 
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -42,14 +41,10 @@ class ShellPrivilegedSettingsTest {
         assertEquals(listOf(listOf("settings", "--user", "10", "delete", "secure", "credential_service")), shell.commands)
     }
 
-    @Test fun autofillIsNotWritable() = runTest {
+    @Test fun autofillWriteSendsPut() = runTest {
         val shell = FakeShellExecutor()
-        try {
-            ShellPrivilegedSettings(shell, userId = 10).write(CredentialKey.AUTOFILL, SettingValue.Present("x/y"))
-            fail("expected IllegalArgumentException")
-        } catch (expected: IllegalArgumentException) {
-        }
-        assertTrue(shell.commands.isEmpty())
+        ShellPrivilegedSettings(shell, userId = 10).write(CredentialKey.AUTOFILL, SettingValue.Present("x/y"))
+        assertEquals(listOf(listOf("settings", "--user", "10", "put", "secure", "autofill_service", "x/y")), shell.commands)
     }
 
     @Test fun nonZeroExitBecomesCommandFailed() = runTest {

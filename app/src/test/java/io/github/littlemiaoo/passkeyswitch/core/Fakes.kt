@@ -3,6 +3,8 @@ package io.github.littlemiaoo.passkeyswitch.core
 val X = ComponentId("com.xiaomi.passkey", "com.xiaomi.passkey.ProviderService")
 val OP = ComponentId("com.onepassword.android", "com.onepassword.android.CredentialService")
 val BW = ComponentId("com.x8bit.bitwarden", "com.x8bit.bitwarden.CredentialProviderService")
+val OP_AF = ComponentId("com.onepassword.android", "com.onepassword.android.Autofill")
+val BW_AF = ComponentId("com.x8bit.bitwarden", "com.x8bit.bitwarden.Autofill")
 
 class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMap()) : PrivilegedSettings {
     val stored: MutableMap<CredentialKey, SettingValue> =
@@ -45,7 +47,6 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
     }
 
     override suspend fun write(key: CredentialKey, value: SettingValue) {
-        require(key.writable)
         beforeWrite?.invoke(key)
         if (!connected) throw ChannelLostException("fake: disconnected")
         val failFirst = key in failWritesOn && alreadyFailed.add(key)
