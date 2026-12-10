@@ -18,23 +18,29 @@ class ShellProtocolTest {
     @Test fun quoting() {
         assertEquals("'abc'", shellQuote("abc"))
         assertEquals("''", shellQuote(""))
-        assertEquals("'it'\''s'", shellQuote("it's"))
+        // sh 里的写法是 'it'\''s'：先结束引号，转义一个单引号，再重新开始引号
+        assertEquals("'it'" + "\\" + "''s'", shellQuote("it's"))
+        assertEquals(9, shellQuote("it's").length)
         assertEquals("'a\$b'", shellQuote("a\$b"))
     }
 
     @Test fun whitelistAllowsOnlyTheThreeSettings() {
-        assertTrue(isAllowedSettingsCommand(listOf("settings", "get", "secure", "autofill_service")))
-        assertTrue(isAllowedSettingsCommand(listOf("settings", "put", "secure", "credential_service", "")))
-        assertTrue(isAllowedSettingsCommand(listOf("settings", "delete", "secure", "credential_service_primary")))
+        assertTrue(isAllowedSettingsCommand(listOf("settings", "--user", "0", "get", "secure", "autofill_service")))
+        assertTrue(isAllowedSettingsCommand(listOf("settings", "--user", "10", "put", "secure", "credential_service", "")))
+        assertTrue(isAllowedSettingsCommand(listOf("settings", "--user", "999", "delete", "secure", "credential_service_primary")))
     }
 
     @Test fun whitelistRejectsEverythingElse() {
         assertFalse(isAllowedSettingsCommand(listOf("sh", "-c", "id")))
-        assertFalse(isAllowedSettingsCommand(listOf("settings", "get", "secure", "android_id")))
-        assertFalse(isAllowedSettingsCommand(listOf("settings", "put", "global", "credential_service", "x")))
-        assertFalse(isAllowedSettingsCommand(listOf("settings", "put", "secure", "autofill_service", "x")))
-        assertFalse(isAllowedSettingsCommand(listOf("settings", "put", "secure", "credential_service")))
-        assertFalse(isAllowedSettingsCommand(listOf("settings", "get", "secure", "credential_service", "extra")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "get", "secure", "android_id")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "global", "credential_service", "x")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "secure", "autofill_service", "x")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "put", "secure", "credential_service")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "0", "get", "secure", "credential_service", "extra")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "get", "secure", "credential_service")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "current", "get", "secure", "credential_service")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "-1", "get", "secure", "credential_service")))
+        assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "", "get", "secure", "credential_service")))
         assertFalse(isAllowedSettingsCommand(emptyList()))
     }
 }

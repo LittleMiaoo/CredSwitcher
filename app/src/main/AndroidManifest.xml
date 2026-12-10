@@ -10,7 +10,22 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <queries>
+        <intent>
+            <action android:name="android.service.credentials.CredentialProviderService" />
+        </intent>
+        <intent>
+            <action android:name="android.service.autofill.AutofillService" />
+        </intent>
+        <!-- 判断系统有没有通行密钥设置入口 -->
+        <intent>
+            <action android:name="android.settings.CREDENTIAL_PROVIDER" />
+            <data android:scheme="package" />
+        </intent>
+    </queries>
+
     <application
+        android:name=".PasskeySwitchApp"
         android:allowBackup="false"
         android:label="@string/app_name"
         android:supportsRtl="true"

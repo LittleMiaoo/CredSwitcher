@@ -1,0 +1,45 @@
+package io.github.littlemiaoo.passkeyswitch
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.littlemiaoo.passkeyswitch.adb.AdbChannelOpener
+import io.github.littlemiaoo.passkeyswitch.adb.PairingService
+import io.github.littlemiaoo.passkeyswitch.channel.CompositeChannelOpener
+import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsLog
+import io.github.littlemiaoo.passkeyswitch.shizuku.ShizukuAvailability
+import io.github.littlemiaoo.passkeyswitch.shizuku.ShizukuChannelOpener
+import io.github.littlemiaoo.passkeyswitch.core.ConfirmedStateStore
+import io.github.littlemiaoo.passkeyswitch.system.PrefsKeyValueFile
+import io.github.littlemiaoo.passkeyswitch.system.ProviderRepository
+import io.github.littlemiaoo.passkeyswitch.ui.MainViewModel
+
+class PasskeySwitchApp : Application() {
+    val container: AppContainer by lazy { AppContainer(this) }
+}
+
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+    private val log = DiagnosticsLog(System::currentTimeMillis)
+
+    // 整个进程只能有这一个实例
+    private val store = ConfirmedStateStore(PrefsKeyValueFile(appContext))
+
+    val viewModelFactory: ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            MainViewModel(
+                providers = ProviderRepository(appContext),
+                channels = CompositeChannelOpener(AdbChannelOpener(appContext), ShizukuChannelOpener()),
+                store = store,
+                log = log,
+                shizukuState = ShizukuAvailability::state,
+                clock = System::currentTimeMillis,
+                hooks = BuildVariantHooksImpl,
+                startPairing = { port, code -> PairingService.start(appContext, port, code) },
+                stopPairing = { PairingService.stop(appContext) },
+            )
+        }
+    }
+}

@@ -152,6 +152,11 @@ class PairingService : Service() {
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)
             .setOnlyAlertOnce(false)
+        packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
+            builder.setContentIntent(
+                PendingIntent.getActivity(this, 1, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
+            )
+        }
         if (withInput) {
             val remoteInput = RemoteInput.Builder(KEY_PAIRING_CODE)
                 .setLabel(getString(R.string.pairing_code_hint))
@@ -179,7 +184,7 @@ class PairingService : Service() {
         const val KEY_PAIRING_CODE = "pairing_code"
         // 只能用 ASCII：Kadb 2.1.5 按字符数而不是字节数截取名称，中文会变成乱码
         const val DEVICE_NAME = "PasskeySwitch"
-        private const val CHANNEL_ID = "pairing"
+        const val CHANNEL_ID = "pairing"
         private const val NOTIFICATION_ID = 1
         private const val TIMEOUT_MS = 5 * 60 * 1000L
 
@@ -189,6 +194,12 @@ class PairingService : Service() {
             if (manualPort != null) intent.putExtra(EXTRA_MANUAL_PORT, manualPort)
             if (manualCode != null) intent.putExtra(EXTRA_MANUAL_CODE, manualCode)
             context.startForegroundService(intent)
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, PairingService::class.java))
+            context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+            if (PairingStateHolder.state.value != PairingState.Paired) PairingStateHolder.update(PairingState.Idle)
         }
     }
 }

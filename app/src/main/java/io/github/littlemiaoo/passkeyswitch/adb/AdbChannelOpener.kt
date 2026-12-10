@@ -6,6 +6,7 @@ import com.flyfishxu.kadb.exception.AdbAuthException
 import com.flyfishxu.kadb.exception.AdbPairAuthException
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
 import io.github.littlemiaoo.passkeyswitch.core.ShellPrivilegedSettings
+import io.github.littlemiaoo.passkeyswitch.system.AndroidUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,7 +24,7 @@ class AdbChannelOpener(private val context: Context) {
         val executor = AdbShellExecutor { connect(manualConnectPort) }
         return try {
             withContext(Dispatchers.IO) { executor.connectOrThrow() }
-            ChannelOpenResult.Ready(ShellPrivilegedSettings(executor))
+            ChannelOpenResult.Ready(ShellPrivilegedSettings(executor, AndroidUser.id()))
         } catch (e: CancellationException) {
             executor.close()
             throw e

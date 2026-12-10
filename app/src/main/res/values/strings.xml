@@ -2,6 +2,84 @@
 <resources>
     <string name="app_name">通行密钥切换</string>
 
+    <!-- 主界面 -->
+    <string name="main_title">通行密钥管理器切换</string>
+    <string name="current_primary">当前首选：%s</string>
+    <string name="current_unknown">授权后可查看</string>
+    <string name="read_current">查看当前设置</string>
+    <string name="action_refresh">刷新</string>
+    <string name="current_autofill">密码自动填充：%s</string>
+    <string name="current_read_at">以上是 %s 读到的值。之后在别处做的改动，点「刷新」才会显示。</string>
+    <string name="value_unset">未设置</string>
+    <string name="choose_manager">选择要使用的管理器：</string>
+    <string name="provider_system_tag">系统自带</string>
+    <string name="action_switch">切换</string>
+    <string name="action_restore">恢复切换前的设置</string>
+    <string name="action_copy_diagnostics">复制诊断信息</string>
+    <string name="action_feedback">反馈问题</string>
+    <string name="feedback_coolapk">酷安</string>
+    <string name="feedback_github">GitHub Issues</string>
+    <string name="feedback_hint">请把复制的诊断信息一起粘贴过去</string>
+    <string name="diagnostics_copied">诊断信息已复制</string>
+    <string name="no_third_party_provider">没有找到可选的第三方密码管理器，请先安装一个支持通行密钥的密码管理器（如 1Password、Bitwarden）。</string>
+    <string name="system_settings_entry">也可以先在系统设置里试试</string>
+    <string name="system_settings_note">效果只能在目标 App 里实测确认</string>
+
+    <!-- 结果 -->
+    <string name="result_switch_verified">已切换并核对</string>
+    <string name="result_switch_failed">切换失败</string>
+    <string name="result_unverifiable">无法核对</string>
+    <string name="result_restore_verified">已恢复并核对</string>
+    <string name="result_restore_failed">恢复失败</string>
+    <string name="result_read_failed">读取失败</string>
+    <string name="result_nothing_to_check">没有需要核对的操作</string>
+    <string name="rollback_succeeded">已撤回本次修改</string>
+    <string name="rollback_failed">撤回也失败了：%s</string>
+    <string name="rollback_unreadable">已尝试撤回，但没能读回确认是否生效。请重新打开无线调试后点「重新核对」。</string>
+    <string name="rollback_mismatch">已尝试撤回，但读回的值和操作前不一致：首选 %1$s；已启用 %2$s。可以点「恢复切换前的设置」再试一次。</string>
+    <string name="action_recheck">重新核对</string>
+    <string name="recheck_hint">请重新打开无线调试后点「重新核对」</string>
+    <string name="mismatch_actual">实际读到：首选 %1$s；已启用 %2$s</string>
+    <string name="failure_feedback_hint">可以点下面的「复制诊断信息」，把内容反馈给我们。</string>
+    <string name="autofill_notice">密码自动填充仍由 %s 提供，如需更改请去系统设置</string>
+    <string name="action_open_system_settings">去系统设置</string>
+    <string name="try_it_hint">请到你要用的 App 里创建或登录通行密钥，确认能调起 %s。</string>
+    <string name="association_note">如果管理器提示\"关联 URL 与 App 不匹配\"一类错误，是那个 App 自身的问题，切换提供方解决不了。</string>
+    <string name="cleanup_hint">现在可以关闭无线调试和开发者选项，切换结果依然有效。</string>
+    <string name="action_go_close">去关闭</string>
+    <string name="target_unavailable">刚才选的管理器已经不可用（可能被卸载或停用），没有做任何修改。请重新选择。</string>
+    <string name="no_backup">没有找到切换前的备份（可能卸载过本 App 或清除过数据）。可以在上面的列表里选回系统自带的管理器。</string>
+
+    <!-- 授权引导 -->
+    <string name="auth_title">需要先授权</string>
+    <string name="auth_dev_options">先打开开发者选项：在「关于手机」里连续点击「版本号」7 次（小米手机点「OS 版本」）</string>
+    <string name="auth_open_device_info">打开关于手机</string>
+    <string name="auth_connect_wifi">无线调试需要连接 Wi-Fi，请先连上任意 Wi-Fi</string>
+    <string name="auth_open_wifi">打开 Wi-Fi 设置</string>
+    <string name="auth_pair_steps">1. 点下面的按钮开始配对\n2. 在开发者选项里打开「无线调试」，点「使用配对码配对设备」\n3. 在弹出的通知里输入配对码</string>
+    <string name="auth_start_pairing">开始配对</string>
+    <string name="auth_open_developer_options">打开开发者选项</string>
+    <string name="auth_pairing_searching">正在等待配对…请去无线调试里点「使用配对码配对设备」</string>
+    <string name="auth_pairing_awaiting_code">已找到配对入口，请在通知里输入配对码</string>
+    <string name="auth_pairing_paired">配对成功</string>
+    <string name="auth_manual_pair_title">手动输入</string>
+    <string name="auth_manual_pair_limit">没有通知权限时只能在这里手动输入。但离开无线调试页面后，系统通常会关闭配对窗口，配对码随即失效。建议先允许通知，再点「开始配对」在通知里输入；或者用分屏、小窗让配对窗口一直开着，再把端口和配对码填到这里。</string>
+    <string name="auth_manual_pair_limit_channel">「无线调试配对」这一类通知被关闭了，通知栏里不会出现配对码输入框，只能在这里手动输入。但离开无线调试页面后，系统通常会关闭配对窗口，配对码随即失效。建议先重新开启这类通知，再点「开始配对」；或者用分屏、小窗让配对窗口一直开着，再把端口和配对码填到这里。</string>
+    <string name="auth_enable_pairing_channel">去开启这类通知</string>
+    <string name="auth_pairing_awaiting_code_manual">已找到配对入口。通知不可用，请在下面手动输入配对码</string>
+    <string name="auth_allow_notifications">去允许通知</string>
+    <string name="auth_pairing_port">配对端口</string>
+    <string name="auth_pairing_code">配对码</string>
+    <string name="auth_manual_pair_submit">配对</string>
+    <string name="auth_enable_wireless">请在开发者选项里打开「无线调试」</string>
+    <string name="auth_go_enable">去打开</string>
+    <string name="auth_continue">已打开，继续</string>
+    <string name="auth_manual_port_title">手动输入端口</string>
+    <string name="auth_manual_port_hint">填无线调试页面里「IP 地址和端口」冒号后面的数字</string>
+    <string name="auth_connect_port">端口</string>
+    <string name="auth_manual_port_submit">连接</string>
+    <string name="auth_cancel">取消</string>
+
     <!-- 配对通知 -->
     <string name="pairing_channel_name">无线调试配对</string>
     <string name="pairing_searching">正在等待配对…请在无线调试里点「使用配对码配对设备」</string>

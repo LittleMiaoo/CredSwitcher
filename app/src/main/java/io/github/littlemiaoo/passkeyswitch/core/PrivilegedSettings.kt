@@ -9,21 +9,24 @@ interface PrivilegedSettings {
     fun close()
 }
 
-class ShellPrivilegedSettings(private val shell: ShellExecutor) : PrivilegedSettings {
+/** [userId] 是 App 所在的用户：提供方列表、备份和读写必须针对同一个用户。 */
+class ShellPrivilegedSettings(private val shell: ShellExecutor, private val userId: Int) : PrivilegedSettings {
     override suspend fun read(key: CredentialKey): SettingValue =
-        parseSettingsGetOutput(exec(listOf("settings", "get", "secure", key.settingName)).stdout)
+        parseSettingsGetOutput(exec(command("get", "secure", key.settingName)).stdout)
 
     override suspend fun write(key: CredentialKey, value: SettingValue) {
         require(key.writable) { "${key.settingName} is read-only" }
         when (value) {
-            SettingValue.Unset -> exec(listOf("settings", "delete", "secure", key.settingName))
-            is SettingValue.Present -> exec(listOf("settings", "put", "secure", key.settingName, value.raw))
+            SettingValue.Unset -> exec(command("delete", "secure", key.settingName))
+            is SettingValue.Present -> exec(command("put", "secure", key.settingName, value.raw))
         }
     }
 
     override suspend fun reconnect(): Boolean = shell.reconnect()
 
     override fun close() = shell.close()
+
+    private fun command(vararg rest: String): List<String> = listOf("settings", "--user", userId.toString()) + rest
 
     private suspend fun exec(argv: List<String>): ShellResult {
         val result = shell.run(argv)

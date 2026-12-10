@@ -8,24 +8,31 @@ import io.github.littlemiaoo.passkeyswitch.BuildConfig
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
 import io.github.littlemiaoo.passkeyswitch.core.ShellPrivilegedSettings
 import io.github.littlemiaoo.passkeyswitch.core.ShizukuState
+import io.github.littlemiaoo.passkeyswitch.system.AndroidUser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
+import java.io.IOException
 import kotlin.coroutines.resume
 
+/** 超时和 Shizuku 中途退出都返回 Error；只有调用方取消时才抛出取消异常。 */
 class ShizukuChannelOpener {
     suspend fun open(): ChannelOpenResult {
         when (ShizukuAvailability.state()) {
             ShizukuState.UNAVAILABLE -> return ChannelOpenResult.Error("Shizuku is not running")
-            ShizukuState.PERMISSION_NEEDED -> if (!requestPermission()) return ChannelOpenResult.ShizukuDenied
+            ShizukuState.PERMISSION_NEEDED -> when (requestPermission()) {
+                true -> Unit
+                false -> return ChannelOpenResult.ShizukuDenied
+                null -> return ChannelOpenResult.Error("Shizuku did not answer the authorization request")
+            }
             ShizukuState.READY -> Unit
         }
         val binding = Binding()
         val executor = ShizukuShellExecutor(bind = binding::bind, unbind = binding::unbind)
         return try {
             executor.connectOrThrow()
-            ChannelOpenResult.Ready(ShellPrivilegedSettings(executor))
+            ChannelOpenResult.Ready(ShellPrivilegedSettings(executor, AndroidUser.id()))
         } catch (e: CancellationException) {
             executor.close()
             throw e
@@ -35,20 +42,35 @@ class ShizukuChannelOpener {
         }
     }
 
-    // 用户选了"拒绝且不再询问"时直接返回 false
-    private suspend fun requestPermission(): Boolean {
+    // 返回 null 表示没有等到结果（Shizuku 退出或超时）；用户选了"拒绝且不再询问"时直接返回 false
+    private suspend fun requestPermission(): Boolean? {
         if (Shizuku.shouldShowRequestPermissionRationale()) return false
-        return suspendCancellableCoroutine { continuation ->
-            val listener = object : Shizuku.OnRequestPermissionResultListener {
-                override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
-                    if (requestCode != PERMISSION_REQUEST_CODE) return
-                    Shizuku.removeRequestPermissionResultListener(this)
-                    if (continuation.isActive) continuation.resume(grantResult == PackageManager.PERMISSION_GRANTED)
+        return withTimeoutOrNull(PERMISSION_TIMEOUT_MS) {
+            suspendCancellableCoroutine<Boolean?> { continuation ->
+                var deadListener: Shizuku.OnBinderDeadListener? = null
+                val resultListener = object : Shizuku.OnRequestPermissionResultListener {
+                    override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
+                        if (requestCode != PERMISSION_REQUEST_CODE) return
+                        Shizuku.removeRequestPermissionResultListener(this)
+                        deadListener?.let(Shizuku::removeBinderDeadListener)
+                        if (continuation.isActive) continuation.resume(grantResult == PackageManager.PERMISSION_GRANTED)
+                    }
                 }
+                val dead = Shizuku.OnBinderDeadListener {
+                    Shizuku.removeRequestPermissionResultListener(resultListener)
+                    deadListener?.let(Shizuku::removeBinderDeadListener)
+                    if (continuation.isActive) continuation.resume(null)
+                }
+                deadListener = dead
+                Shizuku.addRequestPermissionResultListener(resultListener)
+                Shizuku.addBinderDeadListener(dead)
+                // 超时和调用方取消都走这里
+                continuation.invokeOnCancellation {
+                    Shizuku.removeRequestPermissionResultListener(resultListener)
+                    Shizuku.removeBinderDeadListener(dead)
+                }
+                Shizuku.requestPermission(PERMISSION_REQUEST_CODE)
             }
-            Shizuku.addRequestPermissionResultListener(listener)
-            continuation.invokeOnCancellation { Shizuku.removeRequestPermissionResultListener(listener) }
-            Shizuku.requestPermission(PERMISSION_REQUEST_CODE)
         }
     }
 
@@ -65,7 +87,8 @@ class ShizukuChannelOpener {
         @Volatile
         private var connection: ServiceConnection? = null
 
-        suspend fun bind(): IShellService = withTimeout(BIND_TIMEOUT_MS) {
+        // 超时抛 IOException 而不是取消异常，避免被当成用户取消
+        suspend fun bind(): IShellService = withTimeoutOrNull(BIND_TIMEOUT_MS) {
             suspendCancellableCoroutine { continuation ->
                 val conn = object : ServiceConnection {
                     override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -81,7 +104,7 @@ class ShizukuChannelOpener {
                 continuation.invokeOnCancellation { unbind() }
                 Shizuku.bindUserService(args, conn)
             }
-        }
+        } ?: throw IOException("Shizuku user service did not start in time")
 
         fun unbind() {
             val conn = connection ?: return
@@ -96,5 +119,6 @@ class ShizukuChannelOpener {
     private companion object {
         const val PERMISSION_REQUEST_CODE = 1001
         const val BIND_TIMEOUT_MS = 10_000L
+        const val PERMISSION_TIMEOUT_MS = 60_000L
     }
 }

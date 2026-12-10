@@ -26,6 +26,10 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
     var disconnectAfterWrites: Int? = null
     var reconnectSucceeds = true
     var reconnectCount = 0
+
+    // 可抛 CancellationException，模拟操作在这一步被中断
+    var beforeRead: (() -> Unit)? = null
+    var beforeWrite: ((CredentialKey) -> Unit)? = null
     var closed = false
 
     private val alreadyFailed = mutableSetOf<CredentialKey>()
@@ -33,6 +37,7 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
     operator fun get(key: CredentialKey): SettingValue = stored[key] ?: SettingValue.Unset
 
     override suspend fun read(key: CredentialKey): SettingValue {
+        beforeRead?.invoke()
         readError?.let { throw it }
         if (!connected) throw ChannelLostException("fake: disconnected")
         val value = this[key]
@@ -41,6 +46,7 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
 
     override suspend fun write(key: CredentialKey, value: SettingValue) {
         require(key.writable)
+        beforeWrite?.invoke(key)
         if (!connected) throw ChannelLostException("fake: disconnected")
         val failFirst = key in failWritesOn && alreadyFailed.add(key)
         if (failFirst || (failAllWritesAfterFirstFailure && alreadyFailed.isNotEmpty())) {
@@ -70,16 +76,29 @@ fun fakeSettingsOf(snapshot: CredentialSnapshot) = FakePrivilegedSettings(
     ),
 )
 
-class InMemoryBackupStore : BackupStore {
-    private var value: Backup? = null
-    override fun load() = value
-    override fun save(backup: Backup) { value = backup }
-    override fun clear() { value = null }
+// 与 SharedPreferences 一致：先改内存再写盘，写盘失败时内存不会改回去
+class FakeKeyValueFile(initialDisk: Map<String, String> = emptyMap()) : KeyValueFile {
+    val disk: MutableMap<String, String> = initialDisk.toMutableMap()
+    private val memory: MutableMap<String, String> = initialDisk.toMutableMap()
+
+    var shouldFail: (Map<String, String?>) -> Boolean = { false }
+
+    override fun read(key: String): String? = memory[key]
+
+    override fun commit(changes: Map<String, String?>): Boolean {
+        for ((key, value) in changes) {
+            if (value == null) memory.remove(key) else memory[key] = value
+        }
+        if (shouldFail(changes)) return false
+        disk.clear()
+        disk.putAll(memory)
+        return true
+    }
+
+    // 模拟进程重启：只剩磁盘上的内容
+    fun reopened() = FakeKeyValueFile(disk)
 }
 
-class InMemoryPendingCheckStore : PendingCheckStore {
-    private var value: PendingCheck? = null
-    override fun load() = value
-    override fun save(check: PendingCheck) { value = check }
-    override fun clear() { value = null }
-}
+const val KEY_PENDING = "pending_check"
+
+fun newStateStore(file: FakeKeyValueFile = FakeKeyValueFile()): StateStore = ConfirmedStateStore(file)
