@@ -8,6 +8,8 @@ coreKtx = "1.19.1"
 serializationJson = "1.13.0"
 coroutines = "1.11.0"
 kadb = "2.1.5"
+# kadb-mdns 在 Maven Central 上最新只有 2.1.4（没有 2.1.5）
+kadbMdns = "2.1.4"
 shizuku = "13.1.5"
 junit = "4.13.2"
 
@@ -22,7 +24,7 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kadb = { module = "com.flyfishxu:kadb", version.ref = "kadb" }
-kadb-mdns = { module = "com.flyfishxu:kadb-mdns", version.ref = "kadb" }
+kadb-mdns = { module = "com.flyfishxu:kadb-mdns", version.ref = "kadbMdns" }
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 junit = { module = "junit:junit", version.ref = "junit" }

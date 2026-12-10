@@ -32,6 +32,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    packaging {
+        resources {
+            // BouncyCastle 的几个 jar 带有同名文件
+            excludes += setOf(
+                "META-INF/LICENSE.md",
+                "META-INF/NOTICE.md",
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+            )
+        }
+    }
+
     buildFeatures {
         compose = true
         aidl = true
@@ -48,6 +59,8 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kadb)
+    implementation(libs.kadb.mdns)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

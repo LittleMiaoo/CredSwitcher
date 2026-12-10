@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">通行密钥切换</string>
+
+    <!-- 配对通知 -->
+    <string name="pairing_channel_name">无线调试配对</string>
+    <string name="pairing_searching">正在等待配对…请在无线调试里点「使用配对码配对设备」</string>
+    <string name="pairing_found">已找到配对入口，请在这里输入配对码</string>
+    <string name="pairing_enter_code">输入配对码</string>
+    <string name="pairing_code_hint">6 位配对码</string>
+    <string name="pairing_in_progress">正在配对…</string>
+    <string name="pairing_success">配对成功，请回到 App 继续</string>
+    <string name="pairing_failed">配对失败：%s</string>
+    <string name="pairing_timeout">等待超时，请回到 App 重新开始配对</string>
+    <string name="pairing_restart_needed">请回到 App 重新开始配对</string>
 </resources>
