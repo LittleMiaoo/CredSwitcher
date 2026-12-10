@@ -5,6 +5,7 @@ import com.flyfishxu.kadb.Kadb
 import com.flyfishxu.kadb.exception.AdbAuthException
 import com.flyfishxu.kadb.exception.AdbPairAuthException
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
+import io.github.littlemiaoo.passkeyswitch.core.ConnectStep
 import io.github.littlemiaoo.passkeyswitch.core.ShellPrivilegedSettings
 import io.github.littlemiaoo.passkeyswitch.system.AndroidUser
 import kotlinx.coroutines.CancellationException
@@ -17,11 +18,14 @@ import javax.net.ssl.SSLException
 class AdbChannelOpener(private val context: Context) {
     private val appContext = context.applicationContext
 
-    suspend fun open(manualConnectPort: Int?): ChannelOpenResult {
+    /** [onStep] 在 IO 线程上调用。 */
+    suspend fun open(manualConnectPort: Int?, onStep: (ConnectStep) -> Unit = {}): ChannelOpenResult {
         AdbIdentity.ensureConfigured(appContext)
         if (!PairingStateHolder.isPaired(appContext)) return ChannelOpenResult.NeedsPairing
 
-        val executor = AdbShellExecutor { connect(manualConnectPort) }
+        // 执行器之后断线重连时不再报告步骤
+        var reportStep = onStep
+        val executor = AdbShellExecutor { connect(manualConnectPort) { step -> reportStep(step) } }
         return try {
             withContext(Dispatchers.IO) { executor.connectOrThrow() }
             ChannelOpenResult.Ready(ShellPrivilegedSettings(executor, AndroidUser.id()))
@@ -38,13 +42,17 @@ class AdbChannelOpener(private val context: Context) {
                 e is ConnectPortNotFoundException || e is IOException -> ChannelOpenResult.WirelessDebuggingUnavailable
                 else -> ChannelOpenResult.Error(e.message ?: e.javaClass.simpleName)
             }
+        } finally {
+            reportStep = {}
         }
     }
 
-    private suspend fun connect(manualConnectPort: Int?): Kadb {
+    private suspend fun connect(manualConnectPort: Int?, onStep: (ConnectStep) -> Unit): Kadb {
+        if (manualConnectPort == null) onStep(ConnectStep.FINDING_PORT)
         val port = manualConnectPort
             ?: WirelessDebugDiscovery(appContext).awaitConnectPort(CONNECT_PORT_TIMEOUT_MS)
             ?: throw ConnectPortNotFoundException()
+        onStep(ConnectStep.CONNECTING)
         val kadb = Kadb.create(HOST, port, connectTimeout = CONNECT_TIMEOUT_MS, socketTimeout = SOCKET_TIMEOUT_MS)
         try {
             val response = kadb.shell("echo ok")

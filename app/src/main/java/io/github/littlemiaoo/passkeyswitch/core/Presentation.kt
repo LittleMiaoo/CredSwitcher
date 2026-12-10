@@ -1,10 +1,57 @@
 package io.github.littlemiaoo.passkeyswitch.core
 
-data class ProviderEntry(val component: ComponentId, val displayName: String, val isSystem: Boolean)
+enum class PasskeySupport { SUPPORTED, NOT_SUPPORTED, UNKNOWN }
+
+const val PASSKEY_TYPE_JETPACK = "androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL"
+const val PASSKEY_TYPE_PLATFORM = "android.credentials.TYPE_PUBLIC_KEY_CREDENTIAL"
+
+/** 没有能力声明时返回 UNKNOWN，不当作不支持。 */
+fun passkeySupport(capabilities: List<String>?): PasskeySupport = when {
+    capabilities.isNullOrEmpty() -> PasskeySupport.UNKNOWN
+    capabilities.any { it == PASSKEY_TYPE_JETPACK || it == PASSKEY_TYPE_PLATFORM } -> PasskeySupport.SUPPORTED
+    else -> PasskeySupport.NOT_SUPPORTED
+}
+
+data class ProviderEntry(
+    val component: ComponentId,
+    val displayName: String,
+    val isSystem: Boolean,
+    val passkey: PasskeySupport = PasskeySupport.UNKNOWN,
+)
 
 interface ProviderSource {
     fun providers(): List<ProviderEntry>
+
+    /** 同一应用有多个服务时各占一项；结果里的 passkey 字段没有意义。 */
+    fun autofillServices(): List<ProviderEntry>
     fun labelOf(packageName: String): String?
+}
+
+data class UnifyCandidate(
+    val packageName: String,
+    val appLabel: String,
+    val providers: List<ProviderEntry>,
+    val autofill: List<ProviderEntry>,
+)
+
+/** 只列同时提供两类服务的应用。 */
+fun unifyCandidates(
+    providers: List<ProviderEntry>,
+    autofill: List<ProviderEntry>,
+    labelOf: (String) -> String?,
+): List<UnifyCandidate> {
+    val providersByPackage = providers.groupBy { it.component.packageName }
+    val autofillByPackage = autofill.groupBy { it.component.packageName }
+    return providersByPackage.keys.filter { it in autofillByPackage }
+        .map { pkg ->
+            UnifyCandidate(
+                packageName = pkg,
+                appLabel = labelOf(pkg)?.takeIf { it.isNotBlank() } ?: pkg,
+                providers = providersByPackage.getValue(pkg),
+                autofill = autofillByPackage.getValue(pkg),
+            )
+        }
+        .sortedBy { it.appLabel }
 }
 
 /** 包内有多个服务时加后缀区分。 */

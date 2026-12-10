@@ -44,6 +44,9 @@ sealed interface OperationResult {
 
     /** 等用户确认，没有写入；[changedSincePreview] 为真表示设置在上次预览后变了，需要重新确认。 */
     data class ConfirmRestore(val preview: RestorePreview, val changedSincePreview: Boolean) : OperationResult
+
+    /** 没有可用连接；只由 ViewModel 给出，引擎不产生。 */
+    data object NotConnected : OperationResult
 }
 
 /**
@@ -344,6 +347,7 @@ class CredentialSwitcher(
                 is OperationResult.ConfirmRestore ->
                     "等待确认恢复（${result.preview.rows.count { it.changes }} 项不同）" +
                         if (result.changedSincePreview) "，预览之后设置有变化" else ""
+                OperationResult.NotConnected -> "未连接"
             },
         )
         return result

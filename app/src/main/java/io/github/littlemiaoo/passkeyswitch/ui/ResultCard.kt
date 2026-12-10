@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.littlemiaoo.passkeyswitch.R
-import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
 import io.github.littlemiaoo.passkeyswitch.core.OperationResult
 import io.github.littlemiaoo.passkeyswitch.core.RollbackResult
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue
@@ -27,7 +26,7 @@ fun ResultCard(
     nameOf: (String?) -> String,
     onRecheck: () -> Unit,
     onOpenAutofillSettings: () -> Unit,
-    onOpenDeveloperSettings: () -> Unit,
+    onGoConnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val result = state.result ?: return
@@ -51,12 +50,6 @@ fun ResultCard(
                             FilledTonalButton(onClick = onOpenAutofillSettings) {
                                 Text(stringResource(R.string.action_open_system_settings))
                             }
-                        }
-                    }
-                    if (state.lastChannel == ChannelKind.WIRELESS_DEBUGGING) {
-                        Text(stringResource(R.string.cleanup_hint))
-                        FilledTonalButton(onClick = onOpenDeveloperSettings) {
-                            Text(stringResource(R.string.action_go_close))
                         }
                     }
                 }
@@ -121,6 +114,10 @@ fun ResultCard(
                 OperationResult.NothingToCheck -> Text(stringResource(R.string.result_nothing_to_check))
                 // 恢复入口隐藏期间不会出现
                 is OperationResult.ConfirmRestore -> Unit
+                OperationResult.NotConnected -> {
+                    Text(stringResource(R.string.connect_first))
+                    FilledTonalButton(onClick = onGoConnect) { Text(stringResource(R.string.action_go_connect)) }
+                }
             }
         }
     }

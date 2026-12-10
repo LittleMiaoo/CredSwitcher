@@ -22,6 +22,8 @@
             <action android:name="android.settings.CREDENTIAL_PROVIDER" />
             <data android:scheme="package" />
         </intent>
+        <!-- 连接页区分 Shizuku "没有安装"和"没有运行" -->
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
     <application

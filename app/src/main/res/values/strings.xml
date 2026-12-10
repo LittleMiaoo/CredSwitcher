@@ -2,10 +2,40 @@
 <resources>
     <string name="app_name">通行密钥切换</string>
 
-    <!-- 主界面 -->
+    <!-- 两页框架 -->
     <string name="main_title">通行密钥管理器切换</string>
+    <string name="tab_connect">连接</string>
+    <string name="tab_switch">切换</string>
+    <string name="action_more">更多</string>
+    <string name="status_disconnected">未连接</string>
+    <string name="status_connecting">连接中</string>
+    <string name="status_connected">已连接</string>
+    <string name="status_connected_wireless">已连接（无线调试）</string>
+    <string name="status_connected_shizuku">已连接（Shizuku）</string>
+
+    <!-- 连接页 -->
+    <string name="step_finding_port">正在查找无线调试端口…</string>
+    <string name="step_connecting">正在连接…</string>
+    <string name="step_awaiting_shizuku">等待 Shizuku 授权…</string>
+    <string name="step_starting_shizuku">正在启动 Shizuku 服务…</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_disconnect">断开</string>
+    <string name="action_connect">连接</string>
+    <string name="action_go_switch">去切换</string>
+    <string name="channel_wireless">无线调试</string>
+    <string name="channel_shizuku">Shizuku</string>
+    <string name="shizuku_not_installed">没有安装 Shizuku</string>
+    <string name="shizuku_not_running">Shizuku 没有运行，请先在 Shizuku 里启动服务</string>
+    <string name="shizuku_denied">Shizuku 授权被拒绝。可以在 Shizuku 里允许本 App 后再连接</string>
+    <string name="shizuku_no_answer">Shizuku 没有回应授权请求。请确认 Shizuku 正常运行后再连接</string>
+    <string name="shizuku_error">Shizuku 连接出错：%s</string>
+
+    <!-- 切换页 -->
+    <string name="connect_first">请先连接</string>
+    <string name="connect_first_hint">请先到连接页连接</string>
+    <string name="action_go_connect">去连接</string>
     <string name="current_primary">当前首选：%s</string>
-    <string name="current_unknown">授权后可查看</string>
+    <string name="current_unknown">尚未读取</string>
     <string name="read_current">查看当前设置</string>
     <string name="action_refresh">刷新</string>
     <string name="current_autofill">密码自动填充：%s</string>
@@ -44,18 +74,34 @@
     <string name="action_recheck">重新核对</string>
     <string name="recheck_hint">请重新打开无线调试后点「重新核对」</string>
     <string name="mismatch_actual">实际读到：首选 %1$s；已启用 %2$s</string>
-    <string name="failure_feedback_hint">可以点下面的「复制诊断信息」，把内容反馈给我们。</string>
+    <string name="failure_feedback_hint">可以点右上角菜单里的「复制诊断信息」，把内容反馈给我们。</string>
     <string name="autofill_notice">密码自动填充仍由 %s 提供，如需更改请去系统设置</string>
     <string name="action_open_system_settings">去系统设置</string>
     <string name="try_it_hint">请到你要用的 App 里创建或登录通行密钥，确认能调起 %s。</string>
     <string name="association_note">如果管理器提示\"关联 URL 与 App 不匹配\"一类错误，是那个 App 自身的问题，切换提供方解决不了。</string>
-    <string name="cleanup_hint">现在可以关闭无线调试和开发者选项，切换结果依然有效。</string>
+    <string name="cleanup_hint">用完可以关闭无线调试和开发者选项，已保存的设置不受影响</string>
     <string name="action_go_close">去关闭</string>
     <string name="target_unavailable">刚才选的管理器已经不可用（可能被卸载或停用），没有做任何修改。请重新选择。</string>
     <string name="no_backup">没有找到切换前的备份（可能卸载过本 App 或清除过数据）。可以在上面的列表里选回系统自带的管理器。</string>
 
-    <!-- 授权引导 -->
-    <string name="auth_title">需要先授权</string>
+    <!-- 无线调试时间线：六步标题 -->
+    <string name="timeline_dev_options">开发者选项已打开</string>
+    <string name="timeline_wifi">已连接 Wi-Fi</string>
+    <string name="timeline_notifications">通知权限</string>
+    <string name="timeline_pair">配对</string>
+    <string name="timeline_connect">连接</string>
+    <string name="timeline_verify">验证</string>
+    <!-- 步骤标记的无障碍说明 -->
+    <string name="step_status_done">已完成</string>
+    <string name="step_status_current">当前步骤</string>
+    <string name="step_status_attention">需要留意</string>
+    <string name="step_status_pending">未开始</string>
+    <!-- 无线调试时间线：各步说明和按钮 -->
+    <string name="timeline_notifications_hint">允许通知后，可以直接在通知里输入配对码；不允许也能继续，但只能手动输入</string>
+    <string name="timeline_notifications_channel_blocked">「无线调试配对」这一类通知被关闭了，通知里不会出现配对码输入框</string>
+    <string name="xiaomi_pairing_tip">MIUI / HyperOS 需要在「设置 → 通知管理 → 通知显示设置」把通知样式切到\"原生样式\"，才能在通知里输入配对码</string>
+    <string name="connect_failed_hint">没有连上。请确认已打开无线调试，再点「已打开，继续」</string>
+    <string name="verify_reading">正在读取当前设置…</string>
     <string name="auth_dev_options">先打开开发者选项：在「关于手机」里连续点击「版本号」7 次（小米手机点「OS 版本」）</string>
     <string name="auth_open_device_info">打开关于手机</string>
     <string name="auth_connect_wifi">无线调试需要连接 Wi-Fi，请先连上任意 Wi-Fi</string>
@@ -82,7 +128,6 @@
     <string name="auth_manual_port_hint">填无线调试页面里「IP 地址和端口」冒号后面的数字</string>
     <string name="auth_connect_port">端口</string>
     <string name="auth_manual_port_submit">连接</string>
-    <string name="auth_cancel">取消</string>
 
     <!-- 配对通知 -->
     <string name="pairing_channel_name">无线调试配对</string>

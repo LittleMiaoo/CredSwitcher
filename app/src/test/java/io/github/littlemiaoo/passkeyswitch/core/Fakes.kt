@@ -1,5 +1,9 @@
 package io.github.littlemiaoo.passkeyswitch.core
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
 val X = ComponentId("com.xiaomi.passkey", "com.xiaomi.passkey.ProviderService")
 val OP = ComponentId("com.onepassword.android", "com.onepassword.android.CredentialService")
 val BW = ComponentId("com.x8bit.bitwarden", "com.x8bit.bitwarden.CredentialProviderService")
@@ -66,6 +70,29 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
 
     override fun close() {
         closed = true
+    }
+}
+
+class FakeChannelOpener(var next: (ChannelKind) -> ChannelOpenResult) : ChannelOpener {
+    val kinds = mutableListOf<ChannelKind>()
+    val ports = mutableListOf<Int?>()
+
+    var steps: List<ConnectStep> = emptyList()
+
+    // 非空时 open 挂起到它完成
+    var gate: CompletableDeferred<Unit>? = null
+
+    // 模拟取消之后才返回 Ready
+    var ignoreCancellation = false
+
+    override suspend fun open(kind: ChannelKind, manualConnectPort: Int?, onStep: (ConnectStep) -> Unit): ChannelOpenResult {
+        kinds += kind
+        ports += manualConnectPort
+        steps.forEach(onStep)
+        gate?.let { gate ->
+            if (ignoreCancellation) withContext(NonCancellable) { gate.await() } else gate.await()
+        }
+        return next(kind)
     }
 }
 

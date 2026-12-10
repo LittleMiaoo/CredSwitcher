@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.IBinder
 import io.github.littlemiaoo.passkeyswitch.BuildConfig
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
+import io.github.littlemiaoo.passkeyswitch.core.ConnectStep
 import io.github.littlemiaoo.passkeyswitch.core.ShellPrivilegedSettings
 import io.github.littlemiaoo.passkeyswitch.core.ShizukuState
 import io.github.littlemiaoo.passkeyswitch.system.AndroidUser
@@ -16,18 +17,27 @@ import rikka.shizuku.Shizuku
 import java.io.IOException
 import kotlin.coroutines.resume
 
+const val SHIZUKU_NOT_RUNNING = "Shizuku is not running"
+
+// 包括等待超时和 Shizuku 中途退出
+const val SHIZUKU_NO_ANSWER = "Shizuku did not answer the authorization request"
+
 /** 超时和 Shizuku 中途退出都返回 Error；只有调用方取消时才抛出取消异常。 */
 class ShizukuChannelOpener {
-    suspend fun open(): ChannelOpenResult {
+    suspend fun open(onStep: (ConnectStep) -> Unit = {}): ChannelOpenResult {
         when (ShizukuAvailability.state()) {
-            ShizukuState.UNAVAILABLE -> return ChannelOpenResult.Error("Shizuku is not running")
-            ShizukuState.PERMISSION_NEEDED -> when (requestPermission()) {
-                true -> Unit
-                false -> return ChannelOpenResult.ShizukuDenied
-                null -> return ChannelOpenResult.Error("Shizuku did not answer the authorization request")
+            ShizukuState.UNAVAILABLE -> return ChannelOpenResult.Error(SHIZUKU_NOT_RUNNING)
+            ShizukuState.PERMISSION_NEEDED -> {
+                onStep(ConnectStep.AWAITING_SHIZUKU_PERMISSION)
+                when (requestPermission()) {
+                    true -> Unit
+                    false -> return ChannelOpenResult.ShizukuDenied
+                    null -> return ChannelOpenResult.Error(SHIZUKU_NO_ANSWER)
+                }
             }
             ShizukuState.READY -> Unit
         }
+        onStep(ConnectStep.STARTING_SHIZUKU_SERVICE)
         val binding = Binding()
         val executor = ShizukuShellExecutor(bind = binding::bind, unbind = binding::unbind)
         return try {

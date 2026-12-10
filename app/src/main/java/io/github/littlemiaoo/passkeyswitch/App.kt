@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.littlemiaoo.passkeyswitch.adb.AdbChannelOpener
 import io.github.littlemiaoo.passkeyswitch.adb.PairingService
+import io.github.littlemiaoo.passkeyswitch.adb.PairingStateHolder
 import io.github.littlemiaoo.passkeyswitch.channel.CompositeChannelOpener
 import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsLog
 import io.github.littlemiaoo.passkeyswitch.shizuku.ShizukuAvailability
@@ -35,6 +36,8 @@ class AppContainer(context: Context) {
                 store = store,
                 log = log,
                 shizukuState = ShizukuAvailability::state,
+                shizukuInstalled = { ShizukuAvailability.isInstalled(appContext) },
+                isPaired = { PairingStateHolder.isPaired(appContext) },
                 clock = System::currentTimeMillis,
                 hooks = BuildVariantHooksImpl,
                 startPairing = { port, code -> PairingService.start(appContext, port, code) },

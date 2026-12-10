@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -34,16 +35,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.littlemiaoo.passkeyswitch.adb.PairingService
 import io.github.littlemiaoo.passkeyswitch.adb.PairingState
 import io.github.littlemiaoo.passkeyswitch.adb.PairingStateHolder
-import io.github.littlemiaoo.passkeyswitch.core.AuthInputs
+import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
+import io.github.littlemiaoo.passkeyswitch.core.WirelessInputs
+import io.github.littlemiaoo.passkeyswitch.core.isXiaomiFamily
 import io.github.littlemiaoo.passkeyswitch.system.DeviceInfoReader
 import io.github.littlemiaoo.passkeyswitch.system.FeedbackLinks
 import io.github.littlemiaoo.passkeyswitch.system.SystemIntents
-import io.github.littlemiaoo.passkeyswitch.ui.AuthGuide
-import io.github.littlemiaoo.passkeyswitch.ui.AuthGuideActions
+import io.github.littlemiaoo.passkeyswitch.ui.ConnectActions
+import io.github.littlemiaoo.passkeyswitch.ui.ConnectPage
 import io.github.littlemiaoo.passkeyswitch.ui.MainActions
 import io.github.littlemiaoo.passkeyswitch.ui.MainScreen
 import io.github.littlemiaoo.passkeyswitch.ui.MainViewModel
 import io.github.littlemiaoo.passkeyswitch.ui.PairingNotifications
+import io.github.littlemiaoo.passkeyswitch.ui.SwitchActions
+import io.github.littlemiaoo.passkeyswitch.ui.SwitchPage
+import io.github.littlemiaoo.passkeyswitch.ui.Tab
+import io.github.littlemiaoo.passkeyswitch.ui.TimelineActions
 import io.github.littlemiaoo.passkeyswitch.ui.pairingNotifications
 import io.github.littlemiaoo.passkeyswitch.ui.theme.PasskeySwitchTheme
 import kotlinx.coroutines.launch
@@ -65,28 +72,29 @@ class MainActivity : ComponentActivity() {
                 var showFeedback by remember { mutableStateOf(false) }
                 val copied = stringResource(R.string.diagnostics_copied)
 
-                val authStep by viewModel.authStep.collectAsStateWithLifecycle()
                 val pairing by PairingStateHolder.state.collectAsStateWithLifecycle()
                 var notifications by remember { mutableStateOf(pairingNotificationState()) }
                 val notificationPermission = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission(),
                 ) { granted ->
-                    // 没给通知权限也启动，引导会改用手动输入
+                    // 没给通知权限也启动，配对步骤会改用手动输入
                     notifications = pairingNotificationState()
+                    viewModel.onWirelessInputsChanged(collectWirelessInputs())
                     PairingService.start(this)
                 }
 
-                // 用户可能刚装好管理器，或改了系统开关
+                // 用户可能刚装好管理器、授权了 Shizuku，或改了系统开关
                 LifecycleResumeEffect(Unit) {
                     viewModel.refreshProviders()
+                    viewModel.onShizukuChanged()
                     notifications = pairingNotificationState()
-                    viewModel.onAuthInputsChanged(collectAuthInputs())
+                    viewModel.onWirelessInputsChanged(collectWirelessInputs())
                     onPauseOrDispose { }
                 }
                 LaunchedEffect(pairing) {
                     if (pairing == PairingState.Paired) {
                         viewModel.onPairingCompleted()
-                        viewModel.onAuthInputsChanged(collectAuthInputs())
+                        viewModel.onWirelessInputsChanged(collectWirelessInputs())
                     }
                 }
 
@@ -94,19 +102,35 @@ class MainActivity : ComponentActivity() {
                 val hasCredentialSettings = remember {
                     SystemIntents.isCredentialSettingsAvailable(packageManager, packageName)
                 }
+                val showXiaomiTip = remember { isXiaomiFamily(Build.MANUFACTURER) }
+                val openDeveloperSettings = { open(SystemIntents.developerSettings(highlightWirelessDebugging = true)) }
                 MainScreen(
                     state = state,
                     snackbar = snackbar,
                     debugMenu = remember { BuildVariantHooksImpl.debugMenu() },
-                    guide = {
-                        authStep?.let { step ->
-                            AuthGuide(
-                                step = step,
-                                pairing = pairing,
-                                busy = state.busy,
-                                connectFailures = state.connectFailures,
-                                notifications = notifications,
-                                actions = AuthGuideActions(
+                    actions = MainActions(
+                        onSelectTab = viewModel::selectTab,
+                        onRefresh = viewModel::onReadCurrentClicked,
+                        onCopyDiagnostics = {
+                            copyDiagnostics()
+                            scope.launch { snackbar.showSnackbar(copied) }
+                        },
+                        onFeedback = if (hasFeedback) ({ showFeedback = true }) else null,
+                    ),
+                    connectPage = { modifier ->
+                        ConnectPage(
+                            state = state,
+                            pairing = pairing,
+                            notifications = notifications,
+                            showXiaomiTip = showXiaomiTip,
+                            modifier = modifier,
+                            actions = ConnectActions(
+                                onConnect = viewModel::onConnectClicked,
+                                onCancelConnect = viewModel::onCancelConnect,
+                                onDisconnect = viewModel::onDisconnectClicked,
+                                onGoSwitch = { viewModel.selectTab(Tab.SWITCH) },
+                                onOpenDeveloperSettings = openDeveloperSettings,
+                                timeline = TimelineActions(
                                     onOpenDeviceInfo = { open(SystemIntents.deviceInfoSettings()) },
                                     onOpenWifiSettings = { open(Intent(Settings.ACTION_WIFI_SETTINGS)) },
                                     onStartPairing = {
@@ -122,35 +146,33 @@ class MainActivity : ComponentActivity() {
                                         }
                                         open(intent.putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
                                     },
-                                    onOpenDeveloperSettings = {
-                                        open(SystemIntents.developerSettings(highlightWirelessDebugging = true))
-                                    },
-                                    onRetry = viewModel::onAuthRetry,
+                                    onOpenDeveloperSettings = openDeveloperSettings,
+                                    onContinue = { viewModel.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING) },
                                     onManualConnectPort = viewModel::onManualConnectPort,
-                                    onCancel = viewModel::onAuthCancelled,
+                                    onCancel = viewModel::onGuideCancelled,
                                 ),
-                            )
-                        }
+                            ),
+                        )
                     },
-                    actions = MainActions(
-                        onSelect = viewModel::select,
-                        onSwitch = viewModel::onSwitchClicked,
-                        onRestore = viewModel::onRestoreClicked,
-                        onRecheck = viewModel::onRecheckClicked,
-                        onReadCurrent = viewModel::onReadCurrentClicked,
-                        onCopyDiagnostics = {
-                            copyDiagnostics()
-                            scope.launch { snackbar.showSnackbar(copied) }
-                        },
-                        onFeedback = if (hasFeedback) ({ showFeedback = true }) else null,
-                        onOpenCredentialSettings = if (hasCredentialSettings) {
-                            { open(SystemIntents.credentialProviderSettings(packageName)) }
-                        } else {
-                            null
-                        },
-                        onOpenAutofillSettings = { open(SystemIntents.autofillSettings(packageName)) },
-                        onOpenDeveloperSettings = { open(SystemIntents.developerSettings(highlightWirelessDebugging = true)) },
-                    ),
+                    switchPage = { modifier ->
+                        SwitchPage(
+                            state = state,
+                            modifier = modifier,
+                            actions = SwitchActions(
+                                onSelect = viewModel::select,
+                                onSwitch = viewModel::onSwitchClicked,
+                                onRecheck = viewModel::onRecheckClicked,
+                                onReadCurrent = viewModel::onReadCurrentClicked,
+                                onGoConnect = { viewModel.selectTab(Tab.CONNECT) },
+                                onOpenCredentialSettings = if (hasCredentialSettings) {
+                                    { open(SystemIntents.credentialProviderSettings(packageName)) }
+                                } else {
+                                    null
+                                },
+                                onOpenAutofillSettings = { open(SystemIntents.autofillSettings(packageName)) },
+                            ),
+                        )
+                    },
                 )
 
                 if (showFeedback) {
@@ -178,6 +200,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // 连接跟着前台走，退到后台超过宽限就断开
+    override fun onStart() {
+        super.onStart()
+        viewModel.onForeground()
+    }
+
+    override fun onStop() {
+        viewModel.onBackground()
+        super.onStop()
+    }
+
     private fun pairingNotificationState(): PairingNotifications {
         val manager = getSystemService(NotificationManager::class.java)
         return pairingNotifications(
@@ -187,15 +220,15 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun collectAuthInputs(): AuthInputs {
+    private fun collectWirelessInputs(): WirelessInputs {
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val wifi = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
             ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        return AuthInputs(
+        return WirelessInputs(
             devOptionsEnabled = SystemIntents.isDeveloperOptionsEnabled(this),
             wifiConnected = wifi,
+            notificationsUsable = pairingNotificationState() == PairingNotifications.USABLE,
             paired = PairingStateHolder.isPaired(this),
-            lastOpen = viewModel.lastOpen,
         )
     }
 
