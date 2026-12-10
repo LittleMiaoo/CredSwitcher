@@ -34,32 +34,60 @@
     <string name="connect_first">请先连接</string>
     <string name="connect_first_hint">请先到连接页连接</string>
     <string name="action_go_connect">去连接</string>
-    <string name="current_primary">当前首选：%s</string>
     <string name="current_unknown">尚未读取</string>
     <string name="read_current">查看当前设置</string>
     <string name="action_refresh">刷新</string>
-    <string name="current_autofill">密码自动填充：%s</string>
+    <string name="current_autofill">密码填充：%s</string>
     <string name="current_read_at">以上是 %s 读到的值。之后在别处做的改动，点「刷新」才会显示。</string>
     <string name="value_unset">未设置</string>
-    <string name="choose_manager">选择要使用的管理器：</string>
+    <string name="passkey_supported">支持通行密钥</string>
+    <string name="passkey_not_supported">不支持通行密钥</string>
+    <string name="passkey_unknown">未知</string>
     <string name="provider_system_tag">系统自带</string>
-    <string name="action_switch">切换</string>
-    <string name="action_restore">恢复切换前的设置</string>
+    <string name="label_passkey">通行密钥提供方</string>
+    <string name="label_autofill">密码填充服务</string>
+    <string name="entry_unify">统一为一个应用</string>
+    <string name="entry_undo">撤销上一次改动</string>
+    <string name="entry_restore">恢复到使用本 App 之前的设置</string>
+    <string name="entry_open_system_settings">打开系统设置</string>
     <string name="action_copy_diagnostics">复制诊断信息</string>
     <string name="action_feedback">反馈问题</string>
     <string name="feedback_coolapk">酷安</string>
     <string name="feedback_github">GitHub Issues</string>
     <string name="feedback_hint">请把复制的诊断信息一起粘贴过去</string>
     <string name="diagnostics_copied">诊断信息已复制</string>
-    <string name="no_third_party_provider">没有找到可选的第三方密码管理器，请先安装一个支持通行密钥的密码管理器（如 1Password、Bitwarden）。</string>
-    <string name="system_settings_entry">也可以先在系统设置里试试</string>
-    <string name="system_settings_note">效果只能在目标 App 里实测确认</string>
+
+    <!-- 底部面板 -->
+    <string name="current_in_use">当前在用</string>
+    <string name="unify_empty">没有同时提供通行密钥和密码填充的应用</string>
+    <string name="unify_choose_passkey">选择通行密钥服务</string>
+    <string name="unify_choose_autofill">选择密码填充服务</string>
+    <string name="unify_will_write">确认后将写入：</string>
+    <string name="action_confirm">确认</string>
+    <string name="action_back">返回</string>
+
+    <!-- 恢复确认框；项名也用于不一致时的表格 -->
+    <string name="key_enabled">通行密钥已启用列表</string>
+    <string name="key_primary">首选通行密钥提供方</string>
+    <string name="restore_backup_time">备份时间：%s</string>
+    <string name="restore_changed_hint">刚才读到的值已变化，请重新确认</string>
+    <string name="restore_value_change">%1$s → %2$s</string>
+    <string name="restore_unchanged">不变</string>
+    <string name="action_restore_confirm">恢复</string>
 
     <!-- 结果 -->
-    <string name="result_switch_verified">已切换并核对</string>
+    <string name="result_change_verified">已保存并核对。请到要用的 App 里试一下。</string>
+    <string name="action_undo">撤销</string>
     <string name="result_switch_failed">切换失败</string>
+    <string name="result_undo_failed">撤销失败</string>
+    <string name="result_revert_failed">没能恢复到这次操作之前</string>
+    <string name="result_accept_failed">保存失败</string>
+    <string name="result_recheck_failed">核对失败</string>
     <string name="result_unverifiable">无法核对</string>
     <string name="result_restore_verified">已恢复并核对</string>
+    <string name="result_undo_verified">已撤销并核对</string>
+    <string name="result_revert_verified">已恢复到这次操作之前</string>
+    <string name="result_confirm_restore">请在确认框里确认要恢复的设置</string>
     <string name="result_restore_failed">恢复失败</string>
     <string name="result_read_failed">读取失败</string>
     <string name="result_nothing_to_check">没有需要核对的操作</string>
@@ -69,20 +97,26 @@
     <string name="result_changed_elsewhere">设置已在别处被改动，未撤销</string>
     <string name="rollback_succeeded">已撤回本次修改</string>
     <string name="rollback_failed">撤回也失败了：%s</string>
-    <string name="rollback_unreadable">已尝试撤回，但没能读回确认是否生效。请重新打开无线调试后点「重新核对」。</string>
-    <string name="rollback_mismatch">已尝试撤回，但读回的值和操作前不一致：首选 %1$s；已启用 %2$s。可以点「恢复切换前的设置」再试一次。</string>
+    <string name="rollback_unreadable">已尝试撤回，但没能读回确认是否生效。请重新连接后点「重新核对」。</string>
+    <string name="rollback_mismatch">已尝试撤回，但读回的值和操作前不一致：已启用 %1$s；首选 %2$s；密码填充 %3$s。请重新连接后点「重新核对」，再按提示处理。</string>
     <string name="action_recheck">重新核对</string>
-    <string name="recheck_hint">请重新打开无线调试后点「重新核对」</string>
-    <string name="mismatch_actual">实际读到：首选 %1$s；已启用 %2$s</string>
+    <string name="recheck_hint">请重新连接后点「重新核对」</string>
+    <string name="mismatch_blocked">上一次操作没有完成核对，这次的修改没有执行。</string>
+    <string name="mismatch_unverified">无法核对：读回的值和想改成的不一致。</string>
+    <string name="mismatch_col_before">这次操作之前的值</string>
+    <string name="mismatch_col_wanted">想改成的值</string>
+    <string name="mismatch_col_actual">现在的实际值</string>
+    <string name="value_unknown">不知道</string>
+    <string name="action_revert_pending">恢复到这次操作之前</string>
+    <string name="action_retry_revert">再试一次</string>
+    <string name="action_accept_current">接受当前配置</string>
+    <string name="action_redo_restore">重新做一次恢复</string>
     <string name="failure_feedback_hint">可以点右上角菜单里的「复制诊断信息」，把内容反馈给我们。</string>
-    <string name="autofill_notice">密码自动填充仍由 %s 提供，如需更改请去系统设置</string>
-    <string name="action_open_system_settings">去系统设置</string>
-    <string name="try_it_hint">请到你要用的 App 里创建或登录通行密钥，确认能调起 %s。</string>
     <string name="association_note">如果管理器提示\"关联 URL 与 App 不匹配\"一类错误，是那个 App 自身的问题，切换提供方解决不了。</string>
     <string name="cleanup_hint">用完可以关闭无线调试和开发者选项，已保存的设置不受影响</string>
     <string name="action_go_close">去关闭</string>
     <string name="target_unavailable">刚才选的管理器已经不可用（可能被卸载或停用），没有做任何修改。请重新选择。</string>
-    <string name="no_backup">没有找到切换前的备份（可能卸载过本 App 或清除过数据）。可以在上面的列表里选回系统自带的管理器。</string>
+    <string name="no_backup">没有找到切换前的备份（可能卸载过本 App 或清除过数据）。可以在「通行密钥提供方」里选回系统自带的管理器。</string>
 
     <!-- 无线调试时间线：六步标题 -->
     <string name="timeline_dev_options">开发者选项已打开</string>

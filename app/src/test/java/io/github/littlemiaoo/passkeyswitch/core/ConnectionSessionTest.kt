@@ -108,6 +108,16 @@ class ConnectionSessionTest {
         assertEquals(ConnectionState.Disconnected, session.state.value)
     }
 
+    @Test fun openerThrowableIsReportedAsError() = runTest {
+        // 类加载失败等 Error 也要报成连接出错，不当作被取消
+        opener.next = { throw LinkageError("x") }
+        val session = newSession()
+        assertEquals(ChannelOpenResult.Error("x"), session.connect(ChannelKind.SHIZUKU))
+        assertEquals(ConnectionState.Disconnected, session.state.value)
+        assertNull(session.lastConnectedKind)
+        assertTrue(log.entries().any { "LinkageError" in it.message })
+    }
+
     @Test fun connectOnlyWorksWhenDisconnected() = runTest {
         val session = connectedSession()
         assertNull(session.connect(ChannelKind.SHIZUKU))

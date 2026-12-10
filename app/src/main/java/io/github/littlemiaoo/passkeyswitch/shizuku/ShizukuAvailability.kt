@@ -2,6 +2,8 @@ package io.github.littlemiaoo.passkeyswitch.shizuku
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import io.github.littlemiaoo.passkeyswitch.core.ShizukuState
 import rikka.shizuku.Shizuku
 
@@ -20,8 +22,22 @@ object ShizukuAvailability {
         ShizukuState.UNAVAILABLE
     }
 
+    /** 回调在主线程执行，binder 已到达时注册后也会回调一次；返回的函数必须在 Activity 销毁时调用。 */
+    fun watch(onChanged: () -> Unit): () -> Unit {
+        val handler = Handler(Looper.getMainLooper())
+        val received = Shizuku.OnBinderReceivedListener { onChanged() }
+        val dead = Shizuku.OnBinderDeadListener { onChanged() }
+        Shizuku.addBinderReceivedListenerSticky(received, handler)
+        Shizuku.addBinderDeadListener(dead, handler)
+        return {
+            Shizuku.removeBinderReceivedListener(received)
+            Shizuku.removeBinderDeadListener(dead)
+            handler.removeCallbacksAndMessages(null)
+        }
+    }
+
     fun isInstalled(context: Context): Boolean = try {
-        context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+        context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, PackageManager.PackageInfoFlags.of(0))
         true
     } catch (e: PackageManager.NameNotFoundException) {
         false

@@ -3,7 +3,6 @@ package io.github.littlemiaoo.passkeyswitch.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.littlemiaoo.passkeyswitch.BuildVariantHooks
-import io.github.littlemiaoo.passkeyswitch.core.ChangeKind
 import io.github.littlemiaoo.passkeyswitch.core.ChangeTarget
 import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
@@ -16,19 +15,23 @@ import io.github.littlemiaoo.passkeyswitch.core.CredentialSwitcher
 import io.github.littlemiaoo.passkeyswitch.core.DeviceInfo
 import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsLog
 import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsReport
+import io.github.littlemiaoo.passkeyswitch.core.DisconnectReason
 import io.github.littlemiaoo.passkeyswitch.core.OperationResult
+import io.github.littlemiaoo.passkeyswitch.core.PersistedState
 import io.github.littlemiaoo.passkeyswitch.core.PrivilegedSettings
 import io.github.littlemiaoo.passkeyswitch.core.ProviderEntry
 import io.github.littlemiaoo.passkeyswitch.core.ProviderSource
+import io.github.littlemiaoo.passkeyswitch.core.RestorePreview
 import io.github.littlemiaoo.passkeyswitch.core.RollbackResult
-import io.github.littlemiaoo.passkeyswitch.core.SettingValue
 import io.github.littlemiaoo.passkeyswitch.core.ShizukuState
 import io.github.littlemiaoo.passkeyswitch.core.StateStore
 import io.github.littlemiaoo.passkeyswitch.core.StepStatus
 import io.github.littlemiaoo.passkeyswitch.core.TimelineEntry
 import io.github.littlemiaoo.passkeyswitch.core.TimelineStep
+import io.github.littlemiaoo.passkeyswitch.core.UnifyCandidate
 import io.github.littlemiaoo.passkeyswitch.core.WirelessInputs
-import io.github.littlemiaoo.passkeyswitch.core.autofillNotice
+import io.github.littlemiaoo.passkeyswitch.core.acceptPendingChange
+import io.github.littlemiaoo.passkeyswitch.core.unifyCandidates
 import io.github.littlemiaoo.passkeyswitch.core.wirelessTimeline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +40,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 
-enum class UserAction { READ, SWITCH, RESTORE, RECHECK }
+/** RESTORE 包括预览和确认两步；ACCEPT 只动本机存储，不经过连接。 */
+enum class UserAction { READ, PASSKEY, AUTOFILL, UNIFY, UNDO, RESTORE, RECHECK, REVERT, ACCEPT }
 
 enum class Tab { CONNECT, SWITCH }
 
@@ -53,21 +57,19 @@ data class MainUiState(
     val shizukuFailure: ChannelOpenResult? = null,
     // 需要配对不算失败
     val connectFailures: Int = 0,
-    val lastAction: UserAction? = null,
     val providers: List<ProviderEntry> = emptyList(),
-    val selected: ComponentId? = null,
+    val autofillServices: List<ProviderEntry> = emptyList(),
+    val unifyCandidates: List<UnifyCandidate> = emptyList(),
     // null 表示还没读到过；断开后不清空
     val current: CredentialSnapshot? = null,
     val currentReadAtMillis: Long? = null,
-    // 没有设置时为 null
-    val currentAutofillLabel: String? = null,
-    val hasPendingCheck: Boolean = false,
+    val hasPending: Boolean = false,
+    val hasUndo: Boolean = false,
     val busy: Boolean = false,
     val result: OperationResult? = null,
-    // 对恢复的重新核对也算
-    val resultIsRestore: Boolean = false,
-    val resultTarget: ComponentId? = null,
-    val autofillNoticeLabel: String? = null,
+    val resultAction: UserAction? = null,
+    val restorePreview: RestorePreview? = null,
+    val restorePreviewChanged: Boolean = false,
 )
 
 /**
@@ -95,16 +97,26 @@ class MainViewModel(
     private val mutableState = MutableStateFlow(MainUiState())
     val state: StateFlow<MainUiState> = mutableState
 
-    // 目标在点击时就定下来，之后改选列表不影响它
-    private data class Request(val action: UserAction, val target: ComponentId? = null)
+    // 内容在点击时就固定；previewed 是用户当时看到的值，RESTORE 时为 null 表示预览
+    private data class Request(
+        val action: UserAction,
+        val target: ChangeTarget? = null,
+        val previewed: CredentialSnapshot? = null,
+    )
 
     // result 为 null 表示读取成功
     private class Outcome(val result: OperationResult?, val snapshot: CredentialSnapshot?)
+
+    // 只在主线程读写
+    private var inFlight: UserAction? = null
 
     private var inputs = WirelessInputs(devOptionsEnabled = false, wifiConnected = false, notificationsUsable = false, paired = false)
 
     // 这次连接后已读到过当前设置；离开"已连接"时复位
     private var verified = false
+
+    // Shizuku 的 binder 可能晚到，窗口开着时补做一次静默连接；用户有任何操作就关上，不再替用户连接。只在主线程读写
+    private var startupWindowOpen = true
 
     init {
         refreshProviders()
@@ -116,10 +128,14 @@ class MainViewModel(
         session.close()
     }
 
-    fun selectTab(tab: Tab) = update { it.copy(tab = tab) }
+    fun selectTab(tab: Tab) {
+        startupWindowOpen = false
+        update { it.copy(tab = tab) }
+    }
 
     /** 只在未连接时有效。 */
     fun onConnectClicked(kind: ChannelKind) {
+        startupWindowOpen = false
         if (session.state.value != ConnectionState.Disconnected) return
         when (kind) {
             ChannelKind.WIRELESS_DEBUGGING -> {
@@ -159,7 +175,12 @@ class MainViewModel(
         continueGuide()
     }
 
-    fun onShizukuChanged() = update { it.copy(shizuku = shizukuState(), shizukuInstalled = shizukuInstalled()) }
+    /** Shizuku 的 binder 在进程启动后才异步送达，也可能中途断开。 */
+    fun onShizukuChanged() {
+        val now = shizukuState()
+        update { it.copy(shizuku = now, shizukuInstalled = shizukuInstalled()) }
+        if (now == ShizukuState.READY && inStartupWindow()) startupConnect(ChannelKind.SHIZUKU)
+    }
 
     fun onPairingCompleted() {
         update { if (it.wirelessFailure == ChannelOpenResult.NeedsPairing) it.copy(wirelessFailure = null) else it }
@@ -169,6 +190,7 @@ class MainViewModel(
     fun onManualPair(port: Int, code: String) = startPairing(port, code)
 
     fun onManualConnectPort(port: Int) {
+        startupWindowOpen = false
         if (session.state.value != ConnectionState.Disconnected) return
         connect(ChannelKind.WIRELESS_DEBUGGING, port)
     }
@@ -179,34 +201,58 @@ class MainViewModel(
 
     fun refreshProviders() {
         val list = providers.providers()
+        val autofill = providers.autofillServices()
+        val candidates = unifyCandidates(list, autofill, providers::labelOf)
         val persisted = store.load()
-        update { state ->
-            state.copy(
-                providers = list,
-                selected = state.selected?.takeIf { selected -> list.any { it.component == selected } },
-                hasPendingCheck = persisted.pending != null,
-            )
+        update {
+            it.copy(providers = list, autofillServices = autofill, unifyCandidates = candidates).synced(persisted)
         }
     }
 
-    fun select(target: ComponentId) = update { it.copy(selected = target) }
+    fun onPasskeyChosen(target: ComponentId) = perform(Request(UserAction.PASSKEY, ChangeTarget(passkey = target)))
 
-    fun onSwitchClicked() {
-        state.value.selected?.let { perform(Request(UserAction.SWITCH, it)) }
-    }
+    fun onAutofillChosen(target: ComponentId) = perform(Request(UserAction.AUTOFILL, ChangeTarget(autofill = target)))
+
+    /** 两项作为一次改动，一起核对、一起撤销。 */
+    fun onUnifyChosen(passkey: ComponentId, autofill: ComponentId) =
+        perform(Request(UserAction.UNIFY, ChangeTarget(passkey, autofill)))
+
+    fun onUndoClicked() = perform(Request(UserAction.UNDO))
 
     fun onRestoreClicked() {
+        // 没有备份时不经过 perform，这里也要关上启动窗口
+        startupWindowOpen = false
+        if (state.value.busy) return
         // 先说明没有备份，不让用户连接后才知道
         if (store.load().backup == null) {
-            update {
-                it.copy(
-                    lastAction = UserAction.RESTORE, result = OperationResult.NoBackup,
-                    resultIsRestore = true, resultTarget = null,
-                )
-            }
+            update { it.copy(result = OperationResult.NoBackup, resultAction = UserAction.RESTORE) }
             return
         }
-        // 恢复会写三项（含密码填充），没有预览确认前不开放
+        perform(Request(UserAction.RESTORE))
+    }
+
+    /** 按用户看到的值恢复；期间设置变了则不写入，重新预览。 */
+    fun onRestoreConfirmed() {
+        val preview = state.value.restorePreview ?: return
+        perform(Request(UserAction.RESTORE, previewed = preview.current))
+    }
+
+    fun onRestoreDismissed() {
+        // 写入不会因关闭确认框而停下，此时关掉会让人以为已取消
+        if (inFlight == UserAction.RESTORE) return
+        update { it.copy(restorePreview = null, restorePreviewChanged = false) }
+    }
+
+    fun onRevertPendingClicked() = perform(Request(UserAction.REVERT))
+
+    /** 只动本机存储，不需要连接。 */
+    fun onAcceptPendingClicked() {
+        acceptShownMismatch()
+    }
+
+    /** 用于没有操作前的值、不能撤回的恢复记录：接受当前配置后重新预览。 */
+    fun onRedoRestoreClicked() {
+        if (acceptShownMismatch()) onRestoreClicked()
     }
 
     fun onRecheckClicked() = perform(Request(UserAction.RECHECK))
@@ -252,15 +298,23 @@ class MainViewModel(
             isPaired() -> ChannelKind.WIRELESS_DEBUGGING
             else -> null
         }
-        update {
-            it.copy(
-                tab = if (kind != null) Tab.SWITCH else Tab.CONNECT,
-                shizuku = shizukuNow,
-                shizukuInstalled = shizukuInstalled(),
-            )
-        }
-        // 静默尝试失败不记原因，也不打开时间线
-        if (kind != null) viewModelScope.launch { session.connect(kind, silent = true) }
+        update { it.copy(shizuku = shizukuNow, shizukuInstalled = shizukuInstalled()) }
+        if (kind != null) startupConnect(kind)
+    }
+
+    // 还要求从没连上也没断开过：断开过就按会话自己的重连规则走
+    private fun inStartupWindow(): Boolean =
+        startupWindowOpen &&
+            session.state.value == ConnectionState.Disconnected &&
+            session.lastConnectedKind == null &&
+            session.lastDisconnect == null &&
+            !state.value.busy
+
+    // Shizuku 只试一次；冷启动试的是无线调试时，Shizuku 晚到仍可补试
+    private fun startupConnect(kind: ChannelKind) {
+        if (kind == ChannelKind.SHIZUKU) startupWindowOpen = false
+        update { it.copy(tab = Tab.SWITCH) }
+        viewModelScope.launch { session.connect(kind, silent = true) }
     }
 
     private suspend fun followConnection() {
@@ -268,9 +322,24 @@ class MainViewModel(
         session.state.collect { connection ->
             val connected = connection is ConnectionState.Connected
             if (!connected) verified = false
-            update { it.copy(connection = connection) }
-            // 已有操作在进行时会被忽略，那次操作自己会读回
-            if (connected && !wasConnected) perform(Request(UserAction.READ), auto = true)
+            if (connected && !wasConnected) {
+                // 静默重连也在这里收尾，否则展开着的时间线会留着「取消」和过时的失败
+                update {
+                    it.copy(
+                        connection = connection,
+                        guideOpen = false,
+                        connectFailures = 0,
+                        wirelessFailure = null,
+                        shizukuFailure = if (connection.kind == ChannelKind.SHIZUKU) null else it.shizukuFailure,
+                    )
+                }
+                // 撤掉「配对成功」通知，否则退出 App 后还留在通知栏
+                stopPairing()
+                // 已有操作在进行时会被忽略，那次操作自己会读回
+                perform(Request(UserAction.READ), auto = true)
+            } else {
+                update { it.copy(connection = connection) }
+            }
             wasConnected = connected
         }
     }
@@ -289,38 +358,39 @@ class MainViewModel(
         }
     }
 
-    private fun onConnectFinished(kind: ChannelKind, result: ChannelOpenResult) = update { state ->
-        when {
-            // 留在连接页，让用户看到"已连接"和清理提示
-            result is ChannelOpenResult.Ready -> state.copy(
-                guideOpen = false,
-                connectFailures = 0,
-                wirelessFailure = if (kind == ChannelKind.WIRELESS_DEBUGGING) null else state.wirelessFailure,
-                shizukuFailure = if (kind == ChannelKind.SHIZUKU) null else state.shizukuFailure,
-            )
-            kind == ChannelKind.SHIZUKU -> state.copy(shizukuFailure = result)
-            // 需要配对由时间线的配对步骤处理，不算连接失败
-            result == ChannelOpenResult.NeedsPairing -> state.copy(wirelessFailure = result)
-            else -> state.copy(wirelessFailure = result, connectFailures = state.connectFailures + 1)
+    private fun onConnectFinished(kind: ChannelKind, result: ChannelOpenResult) {
+        // 连上后的收尾统一由 followConnection 处理
+        if (result is ChannelOpenResult.Ready) return
+        update { state ->
+            when {
+                kind == ChannelKind.SHIZUKU -> state.copy(shizukuFailure = result)
+                // 需要配对由时间线的配对步骤处理，不算连接失败
+                result == ChannelOpenResult.NeedsPairing -> state.copy(wirelessFailure = result)
+                else -> state.copy(wirelessFailure = result, connectFailures = state.connectFailures + 1)
+            }
         }
     }
 
     // auto 表示连上后的自动读取，成功时不覆盖已有结果
     private fun perform(request: Request, auto: Boolean = false) {
+        if (!auto) startupWindowOpen = false
         if (state.value.busy) return
+        inFlight = request.action
         update { it.copy(busy = true) }
         viewModelScope.launch {
             try {
                 val outcome = if (session.ensureConnected()) session.use { runOperation(request, it) } else null
-                report(request, outcome, auto)
+                // 只有通道断开且重连失败才算；推迟到 use 结束才执行的手动或后台断开不算
+                val lost = session.lastDisconnect == DisconnectReason.LOST
+                report(request, outcome, auto, lost)
             } finally {
+                inFlight = null
                 update { it.copy(busy = false) }
             }
         }
     }
 
     private suspend fun runOperation(request: Request, settings: PrivilegedSettings): Outcome {
-        val target = request.target
         var snapshot: CredentialSnapshot? = null
         val result: OperationResult? = try {
             val switcher = CredentialSwitcher(settings, store, log, clock)
@@ -329,18 +399,15 @@ class MainViewModel(
                     snapshot = switcher.readCurrent()
                     null
                 }
-                UserAction.SWITCH -> {
-                    val wanted = requireNotNull(target)
-                    // 点击后目标可能刚被卸载或停用，写入前再确认一次
-                    if (providers.providers().none { it.component == wanted }) {
-                        log.record("目标 ${wanted.flatten()} 已不在提供方列表里，未写入")
-                        OperationResult.TargetUnavailable
-                    } else {
-                        switcher.apply(ChangeTarget(passkey = wanted))
-                    }
+                UserAction.PASSKEY, UserAction.AUTOFILL, UserAction.UNIFY -> change(switcher, requireNotNull(request.target))
+                UserAction.UNDO -> switcher.undo()
+                UserAction.RESTORE -> {
+                    val previewed = request.previewed
+                    if (previewed == null) switcher.previewRestore() else switcher.restore(previewed)
                 }
-                UserAction.RESTORE -> switcher.previewRestore()
                 UserAction.RECHECK -> switcher.recheck()
+                UserAction.REVERT -> switcher.revertPending()
+                UserAction.ACCEPT -> error("accept does not use the channel")
             }
         } catch (e: CancellationException) {
             throw e
@@ -348,61 +415,96 @@ class MainViewModel(
             log.record("操作异常：${e.javaClass.simpleName}: ${e.message.orEmpty()}")
             OperationResult.Failed("${e.javaClass.simpleName}: ${e.message.orEmpty()}", RollbackResult.NotNeeded)
         }
-        when (result) {
-            is OperationResult.Verified -> snapshot = result.snapshot
-            is OperationResult.NoChange -> snapshot = result.snapshot
-            is OperationResult.Mismatch -> snapshot = result.conflict.actual
-            else -> Unit
-        }
-        return Outcome(result, snapshot)
+        return Outcome(result, snapshot ?: result?.snapshotOrNull())
     }
 
-    // outcome 为 null 表示没有连上
-    private fun report(request: Request, outcome: Outcome?, auto: Boolean) {
+    // 点击后目标可能刚被卸载或停用，写入前按最新列表再确认
+    private suspend fun change(switcher: CredentialSwitcher, target: ChangeTarget): OperationResult {
+        val missing = listOfNotNull(
+            target.passkey?.takeIf { wanted -> providers.providers().none { it.component == wanted } },
+            target.autofill?.takeIf { wanted -> providers.autofillServices().none { it.component == wanted } },
+        )
+        if (missing.isNotEmpty()) {
+            log.record("目标 ${missing.joinToString("、") { it.flatten() }} 已不在列表里，未写入")
+            return OperationResult.TargetUnavailable
+        }
+        return switcher.apply(target)
+    }
+
+    private fun OperationResult.snapshotOrNull(): CredentialSnapshot? = when (this) {
+        is OperationResult.Verified -> snapshot
+        is OperationResult.NoChange -> snapshot
+        is OperationResult.ChangedElsewhere -> snapshot
+        is OperationResult.Mismatch -> conflict.actual
+        // 确认框和卡片要显示同一份值
+        is OperationResult.ConfirmRestore -> preview.current
+        else -> null
+    }
+
+    // outcome 为 null 表示没有连上；lost 表示读写中通道断开且重连失败
+    private fun report(request: Request, outcome: Outcome?, auto: Boolean, lost: Boolean) {
         val raw = outcome?.result
         val result = when {
             outcome == null -> OperationResult.NotConnected
-            // 通道已断且重连失败、又没有写入的，按未连接报告
-            raw is OperationResult.Failed && raw.rollback == RollbackResult.NotNeeded &&
-                session.state.value == ConnectionState.Disconnected -> OperationResult.NotConnected
+            // 只有通道断开导致的失败才按未连接报告；存储失败等原因照原样报告
+            raw is OperationResult.Failed && raw.rollback == RollbackResult.NotNeeded && lost -> OperationResult.NotConnected
             else -> raw
         }
         val snapshot = outcome?.snapshot
         if (snapshot != null) verified = true
-        val target = if (request.action == UserAction.SWITCH) request.target else null
-        val isRestore = request.action == UserAction.RESTORE ||
-            (result as? OperationResult.Verified)?.kind == ChangeKind.RESTORE
+        val restoring = request.action == UserAction.RESTORE
         val persisted = store.load()
         update { state ->
             val refreshed = state.copy(
                 current = snapshot ?: state.current,
                 currentReadAtMillis = if (snapshot != null) clock() else state.currentReadAtMillis,
-                currentAutofillLabel = if (snapshot != null) autofillLabelOf(snapshot) else state.currentAutofillLabel,
-                hasPendingCheck = persisted.pending != null,
-            )
-            // 自动读取成功时保留已有结果，只清掉过时的「请先连接」
-            if (auto && result == null && state.result != OperationResult.NotConnected) {
-                refreshed
-            } else {
-                refreshed.copy(
-                    lastAction = request.action,
+            ).synced(persisted)
+            when {
+                // 自动读取成功时保留已有结果，只清掉过时的「请先连接」
+                auto && result == null && state.result != OperationResult.NotConnected -> refreshed
+                // 刷新不能丢掉结果条上的两个选择；没读到时不一致的结论仍然有效
+                request.action == UserAction.READ && persisted.pending != null && state.result is OperationResult.Mismatch ->
+                    refreshed
+                // 结论由确认框给出，旧结果不再适用
+                result is OperationResult.ConfirmRestore -> refreshed.copy(
+                    result = null,
+                    resultAction = request.action,
+                    restorePreview = result.preview,
+                    restorePreviewChanged = result.changedSincePreview,
+                )
+                else -> refreshed.copy(
                     result = result,
-                    resultIsRestore = isRestore,
-                    resultTarget = target,
-                    autofillNoticeLabel = if (target != null && snapshot != null) {
-                        autofillNotice(snapshot.autofill, target, providers::labelOf)
-                    } else {
-                        null
-                    },
+                    resultAction = request.action,
+                    restorePreview = if (restoring) null else state.restorePreview,
+                    restorePreviewChanged = if (restoring) false else state.restorePreviewChanged,
                 )
             }
         }
         if (result == OperationResult.TargetUnavailable) refreshProviders()
     }
 
-    private fun autofillLabelOf(snapshot: CredentialSnapshot): String? {
-        val raw = (snapshot.autofill as? SettingValue.Present)?.raw?.takeIf { it.isNotEmpty() } ?: return null
-        val packageName = ComponentId.parse(raw)?.packageName ?: return raw
-        return providers.labelOf(packageName) ?: packageName
+    private fun acceptShownMismatch(): Boolean {
+        val current = state.value
+        val mismatch = current.result as? OperationResult.Mismatch ?: return false
+        // 进行中的操作可能正在提交同一条记录
+        if (current.busy) return false
+        val accepted = acceptPendingChange(store, log, mismatch.conflict.actual)
+        val persisted = store.load()
+        update {
+            it.copy(
+                result = if (accepted) null else OperationResult.Failed(ACCEPT_NOT_PERSISTED, RollbackResult.NotNeeded),
+                resultAction = UserAction.ACCEPT,
+            ).synced(persisted)
+        }
+        return accepted
+    }
+
+    private fun MainUiState.synced(persisted: PersistedState) = copy(
+        hasPending = persisted.pending != null,
+        hasUndo = persisted.undo != null,
+    )
+
+    private companion object {
+        const val ACCEPT_NOT_PERSISTED = "无法保存，请检查存储空间后重试。"
     }
 }

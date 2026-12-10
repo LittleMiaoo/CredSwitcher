@@ -38,6 +38,7 @@ import io.github.littlemiaoo.passkeyswitch.adb.PairingStateHolder
 import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
 import io.github.littlemiaoo.passkeyswitch.core.WirelessInputs
 import io.github.littlemiaoo.passkeyswitch.core.isXiaomiFamily
+import io.github.littlemiaoo.passkeyswitch.shizuku.ShizukuAvailability
 import io.github.littlemiaoo.passkeyswitch.system.DeviceInfoReader
 import io.github.littlemiaoo.passkeyswitch.system.FeedbackLinks
 import io.github.littlemiaoo.passkeyswitch.system.SystemIntents
@@ -61,9 +62,13 @@ class MainActivity : ComponentActivity() {
         (application as PasskeySwitchApp).container.viewModelFactory
     }
 
+    private var stopWatchingShizuku: (() -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // binder 在进程启动后才异步送达，到达或断开时都要重新读状态
+        stopWatchingShizuku = ShizukuAvailability.watch { viewModel.onShizukuChanged() }
         setContent {
             PasskeySwitchTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
@@ -159,17 +164,29 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             modifier = modifier,
                             actions = SwitchActions(
-                                onSelect = viewModel::select,
-                                onSwitch = viewModel::onSwitchClicked,
+                                onPasskeyChosen = viewModel::onPasskeyChosen,
+                                onAutofillChosen = viewModel::onAutofillChosen,
+                                onUnifyChosen = viewModel::onUnifyChosen,
+                                onUndo = viewModel::onUndoClicked,
+                                onRestore = viewModel::onRestoreClicked,
+                                onRestoreConfirmed = viewModel::onRestoreConfirmed,
+                                onRestoreDismissed = viewModel::onRestoreDismissed,
+                                onRevertPending = viewModel::onRevertPendingClicked,
+                                onAcceptPending = viewModel::onAcceptPendingClicked,
+                                onRedoRestore = viewModel::onRedoRestoreClicked,
                                 onRecheck = viewModel::onRecheckClicked,
                                 onReadCurrent = viewModel::onReadCurrentClicked,
                                 onGoConnect = { viewModel.selectTab(Tab.CONNECT) },
-                                onOpenCredentialSettings = if (hasCredentialSettings) {
-                                    { open(SystemIntents.credentialProviderSettings(packageName)) }
-                                } else {
-                                    null
+                                // 系统没有通行密钥设置页时，改开密码填充设置页
+                                onOpenSystemSettings = {
+                                    open(
+                                        if (hasCredentialSettings) {
+                                            SystemIntents.credentialProviderSettings(packageName)
+                                        } else {
+                                            SystemIntents.autofillSettings(packageName)
+                                        },
+                                    )
                                 },
-                                onOpenAutofillSettings = { open(SystemIntents.autofillSettings(packageName)) },
                             ),
                         )
                     },
@@ -209,6 +226,12 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         viewModel.onBackground()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        stopWatchingShizuku?.invoke()
+        stopWatchingShizuku = null
+        super.onDestroy()
     }
 
     private fun pairingNotificationState(): PairingNotifications {

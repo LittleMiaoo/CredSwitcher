@@ -673,9 +673,106 @@ class CredentialSwitcherTest {
         val revert = planBackTo(again.readCurrent(), f.pendingCheck!!, ChangeKind.REVERT)
         assertTrue(revert.createdBackup)
         assertTrue(f.store.commit(f.store.load().copy(pending = revert)))
-        assertTrue(again.apply(ChangeTarget(passkey = BW)) is OperationResult.Verified)
-        // 备份必须还是使用本 App 之前的值
+        val writes = f.settings.writes.size
+        // 系统仍是统一写了一半的样子，新改动要被拦下
+        val result = again.apply(ChangeTarget(passkey = BW)) as OperationResult.Mismatch
+        assertTrue(result.blockedNewChange)
+        assertEquals(revert, result.conflict.record)
+        assertEquals(writes, f.settings.writes.size)
+        assertEquals(revert, f.pendingCheck)
         assertEquals(base, f.backup!!.snapshot)
+    }
+
+    private suspend fun Fixture.halfWrittenUnify(): CredentialSwitcher {
+        settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { switcher.apply(ChangeTarget(OP, BW_AF)) }
+        return reopened()
+    }
+
+    @Test fun unconfirmedRevertStillBlocksTheNextChange() = runTest {
+        val f = fixture()
+        val again = f.halfWrittenUnify()
+        f.settings.beforeWrite = { f.settings.connected = false }
+        f.settings.reconnectSucceeds = false
+        assertTrue(again.revertPending() is OperationResult.Failed)
+        val revert = f.pendingCheck!!
+        assertEquals(ChangeKind.REVERT, revert.kind)
+        f.settings.beforeWrite = null
+        f.settings.reconnectSucceeds = true
+        f.settings.connected = true
+        val writes = f.settings.writes.size
+        val blocked = again.apply(ChangeTarget(passkey = BW)) as OperationResult.Mismatch
+        assertTrue(blocked.blockedNewChange)
+        assertEquals(ChangeKind.REVERT, blocked.conflict.record.kind)
+        assertEquals(writes, f.settings.writes.size)
+        assertEquals(revert, f.pendingCheck)
+        assertEquals(base, f.backup!!.snapshot)
+        // 统一新建的备份随撤回完成一起清除
+        assertEquals(ChangeKind.REVERT, (again.revertPending() as OperationResult.Verified).kind)
+        assertEquals(base, again.readCurrent())
+        assertNull(f.pendingCheck)
+        assertNull(f.backup)
+    }
+
+    @Test fun secondRevertDoesNotReapplyTheHalfWrittenChange() = runTest {
+        val f = fixture()
+        val again = f.halfWrittenUnify()
+        // 模拟写入被系统静默忽略
+        f.settings.readOverride = { key, value -> if (key == PRIMARY) Present(OP.flatten()) else value }
+        val first = again.revertPending() as OperationResult.Mismatch
+        assertEquals(ChangeKind.REVERT, first.conflict.record.kind)
+        assertEquals(base.enabled, f.settings[ENABLED])
+        val writes = f.settings.writes.size
+        // 只写首选，不把统一写了一半的值写回去
+        val second = again.revertPending() as OperationResult.Mismatch
+        assertFalse(second.blockedNewChange)
+        assertEquals(ChangeKind.REVERT, second.conflict.record.kind)
+        assertEquals(listOf(PRIMARY to base.primary), f.settings.writes.drop(writes))
+        assertEquals(base.enabled, f.settings[ENABLED])
+        assertEquals(ChangeKind.REVERT, f.pendingCheck!!.kind)
+        assertEquals(base, f.backup!!.snapshot)
+    }
+
+    @Test fun retriedRevertEndsBeforeTheOriginalChange() = runTest {
+        val f = fixture()
+        val again = f.halfWrittenUnify()
+        f.settings.readOverride = { key, value -> if (key == PRIMARY) Present(OP.flatten()) else value }
+        assertTrue(again.revertPending() is OperationResult.Mismatch)
+        // 首选那次写入其实没生效，之后系统恢复正常
+        f.settings.readOverride = null
+        f.settings.stored[PRIMARY] = Present(OP.flatten())
+        assertEquals(ChangeKind.REVERT, (again.revertPending() as OperationResult.Verified).kind)
+        assertEquals(base, again.readCurrent())
+        assertNull(f.pendingCheck)
+        assertNull(f.backup)
+    }
+
+    @Test fun retriedRevertWithNothingLeftToWriteFinishes() = runTest {
+        val f = fixture()
+        val again = f.halfWrittenUnify()
+        f.settings.readOverride = { key, value -> if (key == PRIMARY) Present(OP.flatten()) else value }
+        assertTrue(again.revertPending() is OperationResult.Mismatch)
+        // 其实已回到统一之前
+        f.settings.readOverride = null
+        val writes = f.settings.writes.size
+        assertEquals(ChangeKind.REVERT, (again.revertPending() as OperationResult.Verified).kind)
+        assertEquals(writes, f.settings.writes.size)
+        assertEquals(base, again.readCurrent())
+        assertNull(f.pendingCheck)
+        assertNull(f.backup)
+    }
+
+    @Test fun revertWriteFailureWithConfirmedRollbackRestoresTheOriginalRecord() = runTest {
+        val f = fixture()
+        val again = f.halfWrittenUnify()
+        val original = f.pendingCheck
+        f.settings.failWritesOn = setOf(ENABLED)
+        val result = again.revertPending() as OperationResult.Failed
+        assertEquals(RollbackResult.Succeeded, result.rollback)
+        // 系统仍是统一写了一半的样子，待核对的仍是原来那次统一
+        assertEquals(original, f.pendingCheck)
+        assertEquals(base, f.backup!!.snapshot)
+        assertEquals(setOf(X, OP), f.settings[ENABLED].components())
     }
 
     @Test fun clearingAStaleRecordThatFailsStopsTheNewChange() = runTest {

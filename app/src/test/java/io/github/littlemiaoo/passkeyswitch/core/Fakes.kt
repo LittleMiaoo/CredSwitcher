@@ -9,6 +9,7 @@ val OP = ComponentId("com.onepassword.android", "com.onepassword.android.Credent
 val BW = ComponentId("com.x8bit.bitwarden", "com.x8bit.bitwarden.CredentialProviderService")
 val OP_AF = ComponentId("com.onepassword.android", "com.onepassword.android.Autofill")
 val BW_AF = ComponentId("com.x8bit.bitwarden", "com.x8bit.bitwarden.Autofill")
+val X_AF = ComponentId("com.xiaomi.passkey", "com.xiaomi.passkey.Autofill")
 
 class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMap()) : PrivilegedSettings {
     val stored: MutableMap<CredentialKey, SettingValue> =

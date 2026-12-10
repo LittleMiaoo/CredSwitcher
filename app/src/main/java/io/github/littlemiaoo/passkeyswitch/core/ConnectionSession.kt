@@ -220,7 +220,9 @@ class ConnectionSession(
                 } catch (e: CancellationException) {
                     // 协程没被取消却从 opener 里抛出取消异常，按错误处理
                     if (isActive) ChannelOpenResult.Error(e.message ?: "cancelled") else null
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
+                    // 捕获 Throwable：类加载失败等 Error 漏出去会被当成"被取消"，界面就不显示原因
+                    log.record("打开通道出错：${e.javaClass.simpleName}: ${e.message.orEmpty()}")
                     ChannelOpenResult.Error(e.message ?: e.javaClass.simpleName)
                 }
             } finally {

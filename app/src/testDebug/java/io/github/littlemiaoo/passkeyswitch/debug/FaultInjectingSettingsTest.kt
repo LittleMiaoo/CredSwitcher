@@ -16,9 +16,13 @@ import org.junit.Test
 private class RecordingSettings : PrivilegedSettings {
     val stored = mutableMapOf<CredentialKey, SettingValue>()
     var writeCount = 0
+    var readCount = 0
     var reconnectCount = 0
     var closed = false
-    override suspend fun read(key: CredentialKey) = stored[key] ?: SettingValue.Unset
+    override suspend fun read(key: CredentialKey): SettingValue {
+        readCount++
+        return stored[key] ?: SettingValue.Unset
+    }
     override suspend fun write(key: CredentialKey, value: SettingValue) {
         writeCount++
         stored[key] = value
@@ -34,7 +38,12 @@ private class RecordingSettings : PrivilegedSettings {
 
 class FaultInjectingSettingsTest {
     private val inner = RecordingSettings()
-    private val settings = FaultInjectingSettings(inner)
+    private var kills = 0
+
+    private val settings = FaultInjectingSettings(inner) {
+        kills++
+        throw IllegalStateException("killed")
+    }
     private val value = SettingValue.Present("a/a.S")
 
     @After fun reset() {
@@ -70,6 +79,45 @@ class FaultInjectingSettingsTest {
         assertEquals(FaultMode.NONE, FaultInjector.mode)
         // 模式已复位，新通道恢复正常
         assertEquals(value, FaultInjectingSettings(inner).read(CredentialKey.ENABLED))
+    }
+
+    @Test fun killBeforeReadbackFiresOnlyAfterAWrite() = runTest {
+        FaultInjector.mode = FaultMode.KILL_BEFORE_READBACK
+        // 写入前的读取不触发故障
+        assertEquals(SettingValue.Unset, settings.read(CredentialKey.ENABLED))
+        assertEquals(0, kills)
+        settings.write(CredentialKey.ENABLED, value)
+        assertEquals(1, inner.writeCount)
+        val readsBefore = inner.readCount
+        try {
+            settings.read(CredentialKey.ENABLED)
+            fail("expected the kill stand-in to throw")
+        } catch (e: IllegalStateException) {
+            assertEquals("killed", e.message)
+        }
+        assertEquals(1, kills)
+        assertEquals(FaultMode.NONE, FaultInjector.mode)
+        assertEquals(readsBefore, inner.readCount)
+    }
+
+    @Test fun killBeforeAutofillWriteSparesPasskeyKeys() = runTest {
+        FaultInjector.mode = FaultMode.KILL_BEFORE_AUTOFILL_WRITE
+        settings.write(CredentialKey.ENABLED, value)
+        settings.write(CredentialKey.PRIMARY, value)
+        assertEquals(0, kills)
+        assertEquals(2, inner.writeCount)
+        try {
+            settings.write(CredentialKey.AUTOFILL, value)
+            fail("expected the kill stand-in to throw")
+        } catch (e: IllegalStateException) {
+            assertEquals("killed", e.message)
+        }
+        assertEquals(1, kills)
+        assertEquals(FaultMode.NONE, FaultInjector.mode)
+        assertEquals(2, inner.writeCount)
+        assertFalse(CredentialKey.AUTOFILL in inner.stored)
+        assertEquals(value, inner.stored[CredentialKey.ENABLED])
+        assertEquals(value, inner.stored[CredentialKey.PRIMARY])
     }
 
     @Test fun noneDelegatesEverything() = runTest {

@@ -116,7 +116,10 @@ class CredentialSwitcher(
         return finish(writeAndVerify(record, current))
     }
 
-    /** 恢复到待核对操作之前，原有撤销记录不动；缺少操作前的值时返回 Failed，不写入。 */
+    /**
+     * 恢复到待核对操作之前，原有撤销记录不动；缺少操作前的值时返回 Failed，不写入。
+     * 记录本身是没完成的撤回时，继续写向原操作之前的值，不撤回这次撤回。
+     */
     suspend fun revertPending(): OperationResult {
         log.record("开始恢复到这次操作之前")
         val pending = store.load().pending ?: return finish(OperationResult.NothingToCheck)
@@ -126,9 +129,12 @@ class CredentialSwitcher(
         }
         val current = readOrFail() ?: return finish(lastReadFailure())
         // 不调用 settle()：它要处理的正是这条记录。
-        // createdBackup 不能照搬记录上的值：撤销、撤回记录说的是更早那次改动，撤回后系统仍处于那次改动之后，备份还要用
-        val record = planBackTo(current, pending, ChangeKind.REVERT)
-            .copy(createdBackup = pending.dropsBackupIfNothingChanged)
+        // createdBackup 不能照搬撤销记录上的值：那说的是更早那次改动，撤回后系统仍处于那次改动之后，备份还要用
+        val record = if (pending.kind == ChangeKind.REVERT) {
+            planRevertRetry(current, pending)
+        } else {
+            planBackTo(current, pending, ChangeKind.REVERT).copy(createdBackup = pending.dropsBackupIfNothingChanged)
+        }
         if (record.writes.isEmpty()) {
             commitOrLog(finalized(store.load(), record, current), "清除操作记录")
             return finish(OperationResult.Verified(ChangeKind.REVERT, current))
@@ -151,7 +157,8 @@ class CredentialSwitcher(
                 log.record("上一次操作（${pending.kind}）核对通过，先收尾")
                 finalized(state, pending, current)
             }
-            pending.stillBefore(current) -> {
+            // 撤回记录除外：一项都没写进去时，系统仍停在原操作写了一半的状态
+            pending.stillBefore(current) && pending.kind != ChangeKind.REVERT -> {
                 log.record("上一次操作（${pending.kind}）实际没有写进去，清除记录")
                 state.withoutPending(pending, nothingChanged = true)
             }
@@ -399,3 +406,10 @@ fun acceptPendingChange(store: StateStore, log: DiagnosticsLog, actual: Credenti
 // 没有生效的操作新建的备份要一起清除，否则以后会被当成使用本 App 之前的设置
 private fun PersistedState.withoutPending(record: ChangeRecord, nothingChanged: Boolean): PersistedState =
     copy(pending = null, backup = if (nothingChanged && record.dropsBackupIfNothingChanged) null else backup)
+
+// 不能用 planBackTo：它会把原操作写了一半的值写回去
+private fun planRevertRetry(current: CredentialSnapshot, revert: ChangeRecord): ChangeRecord = ChangeRecord(
+    ChangeKind.REVERT,
+    revert.changes.map { KeyChange(it.key, current[it.key], it.after, Match.SAME) },
+    revert.createdBackup,
+)

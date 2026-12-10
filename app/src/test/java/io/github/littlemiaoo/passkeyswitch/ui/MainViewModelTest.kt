@@ -2,6 +2,9 @@ package io.github.littlemiaoo.passkeyswitch.ui
 
 import io.github.littlemiaoo.passkeyswitch.BuildVariantHooks
 import io.github.littlemiaoo.passkeyswitch.adb.PairingState
+import io.github.littlemiaoo.passkeyswitch.core.BW
+import io.github.littlemiaoo.passkeyswitch.core.Backup
+import io.github.littlemiaoo.passkeyswitch.core.ChangeKind
 import io.github.littlemiaoo.passkeyswitch.core.ChangeTarget
 import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
@@ -14,17 +17,23 @@ import io.github.littlemiaoo.passkeyswitch.core.FakeChannelOpener
 import io.github.littlemiaoo.passkeyswitch.core.FakeKeyValueFile
 import io.github.littlemiaoo.passkeyswitch.core.KEY_PENDING
 import io.github.littlemiaoo.passkeyswitch.core.OP
+import io.github.littlemiaoo.passkeyswitch.core.OP_AF
 import io.github.littlemiaoo.passkeyswitch.core.OperationResult
 import io.github.littlemiaoo.passkeyswitch.core.PersistedState
 import io.github.littlemiaoo.passkeyswitch.core.PrivilegedSettings
 import io.github.littlemiaoo.passkeyswitch.core.ProviderEntry
 import io.github.littlemiaoo.passkeyswitch.core.ProviderSource
+import io.github.littlemiaoo.passkeyswitch.core.RollbackResult
+import io.github.littlemiaoo.passkeyswitch.core.SettingValue
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Present
 import io.github.littlemiaoo.passkeyswitch.core.ShizukuState
 import io.github.littlemiaoo.passkeyswitch.core.StepStatus
 import io.github.littlemiaoo.passkeyswitch.core.TimelineStep
+import io.github.littlemiaoo.passkeyswitch.core.V1_BACKUP
+import io.github.littlemiaoo.passkeyswitch.core.V1_PENDING_RESTORE
 import io.github.littlemiaoo.passkeyswitch.core.WirelessInputs
 import io.github.littlemiaoo.passkeyswitch.core.X
+import io.github.littlemiaoo.passkeyswitch.core.X_AF
 import io.github.littlemiaoo.passkeyswitch.core.fakeSettingsOf
 import io.github.littlemiaoo.passkeyswitch.core.newStateStore
 import io.github.littlemiaoo.passkeyswitch.core.planChange
@@ -52,10 +61,16 @@ internal val fakeProviders = listOf(
     ProviderEntry(X, "小米密码管理", isSystem = true),
 )
 
+internal val fakeAutofill = listOf(
+    ProviderEntry(OP_AF, "1Password", isSystem = false),
+    ProviderEntry(X_AF, "小米密码管理", isSystem = true),
+)
+
 internal class FakeProviderSource : ProviderSource {
     var list = fakeProviders
+    var autofill = fakeAutofill
     override fun providers() = list
-    override fun autofillServices(): List<ProviderEntry> = emptyList()
+    override fun autofillServices() = autofill
     override fun labelOf(packageName: String) = fakeProviders.firstOrNull { it.component.packageName == packageName }?.displayName
 }
 
@@ -69,11 +84,14 @@ class MainViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val scope = TestScope(dispatcher)
 
+    // 密码填充是短格式的 X_AF
     private val base = CredentialSnapshot(Present(X.flatten()), Present(X.flatten()), Present("com.xiaomi.passkey/.Autofill"))
     private val settings = fakeSettingsOf(base)
     private val channels = FakeChannelOpener { ChannelOpenResult.Ready(settings) }
     private val file = FakeKeyValueFile()
-    private val store = newStateStore(file)
+
+    // 延迟创建，让用例先往文件里放数据
+    private val store by lazy { newStateStore(file) }
     private var shizuku = ShizukuState.UNAVAILABLE
     private var paired = false
     private var hooks: BuildVariantHooks = PassThroughHooks
@@ -115,19 +133,30 @@ class MainViewModelTest {
 
     private fun MainViewModel.statusOf(step: TimelineStep) = state.value.timeline.first { it.step == step }.status
 
+    private fun stored() = CredentialSnapshot(
+        settings[CredentialKey.ENABLED], settings[CredentialKey.PRIMARY], settings[CredentialKey.AUTOFILL],
+    )
+
+    private fun halfWrittenUnify() {
+        store.commit(PersistedState(pending = planChange(base, ChangeTarget(OP, OP_AF))))
+        settings.stored[CredentialKey.ENABLED] = Present(X.flatten() + ":" + OP.flatten())
+        settings.stored[CredentialKey.PRIMARY] = Present(OP.flatten())
+    }
+
     @Test fun initialStateListsProvidersAndHidesCurrent() = scope.runTest {
         val vm = viewModel()
         assertEquals(fakeProviders, vm.state.value.providers)
+        assertEquals(fakeAutofill, vm.state.value.autofillServices)
+        assertEquals(listOf("1Password", "小米密码管理"), vm.state.value.unifyCandidates.map { it.appLabel })
         assertNull(vm.state.value.current)
     }
 
     @Test fun switchSuccessShowsVerifiedAndKeepsChannelOpen() = scope.runTest {
         val vm = connectedViewModel()
-        vm.select(OP)
-        vm.onSwitchClicked()
+        vm.onPasskeyChosen(OP)
         advanceUntilIdle()
         assertTrue(vm.state.value.result is OperationResult.Verified)
-        assertEquals(UserAction.SWITCH, vm.state.value.lastAction)
+        assertEquals(UserAction.PASSKEY, vm.state.value.resultAction)
         assertEquals(ConnectionState.Connected(ChannelKind.SHIZUKU), vm.state.value.connection)
         assertEquals(Present(OP.flatten()), vm.state.value.current?.primary)
         assertNotNull(store.load().backup)
@@ -138,8 +167,7 @@ class MainViewModelTest {
     @Test fun channelStaysOpenWhenOperationThrows() = scope.runTest {
         val vm = connectedViewModel()
         settings.readError = RuntimeException("boom")
-        vm.select(OP)
-        vm.onSwitchClicked()
+        vm.onPasskeyChosen(OP)
         advanceUntilIdle()
         assertFalse(settings.closed)
         assertTrue(vm.state.value.result is OperationResult.Failed)
@@ -163,14 +191,6 @@ class MainViewModelTest {
         assertEquals(base, vm.state.value.current)
     }
 
-    @Test fun autofillNoticeComputedAfterSwitch() = scope.runTest {
-        val vm = connectedViewModel()
-        vm.select(OP)
-        vm.onSwitchClicked()
-        advanceUntilIdle()
-        assertEquals("小米密码管理", vm.state.value.autofillNoticeLabel)
-    }
-
     @Test fun restoreWithoutBackupYieldsNoBackup() = scope.runTest {
         val vm = viewModel()
         vm.onRestoreClicked()
@@ -182,25 +202,16 @@ class MainViewModelTest {
         var wrappedWrites = 0
         hooks = object : BuildVariantHooks {
             override fun decorate(settings: PrivilegedSettings) = object : PrivilegedSettings by settings {
-                override suspend fun write(key: CredentialKey, value: io.github.littlemiaoo.passkeyswitch.core.SettingValue) {
+                override suspend fun write(key: CredentialKey, value: SettingValue) {
                     wrappedWrites++
                     settings.write(key, value)
                 }
             }
         }
         val vm = connectedViewModel()
-        vm.select(OP)
-        vm.onSwitchClicked()
+        vm.onPasskeyChosen(OP)
         advanceUntilIdle()
         assertEquals(2, wrappedWrites)
-    }
-
-    @Test fun switchWithoutSelectionDoesNothing() = scope.runTest {
-        val vm = connectedViewModel()
-        vm.onSwitchClicked()
-        advanceUntilIdle()
-        assertTrue(settings.writes.isEmpty())
-        assertNull(vm.state.value.result)
     }
 
     @Test fun diagnosticsTextIncludesChannelAndProviders() = scope.runTest {
@@ -263,20 +274,6 @@ class MainViewModelTest {
         assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
     }
 
-    @Test fun recheckEntryFollowsPendingState() {
-        val pending = MainUiState(hasPendingCheck = true)
-        assertTrue(showRecheckEntry(pending))
-        // 别的操作失败后，入口还在
-        val failed = OperationResult.Failed("x", io.github.littlemiaoo.passkeyswitch.core.RollbackResult.NotNeeded)
-        assertTrue(showRecheckEntry(pending.copy(result = failed)))
-        assertTrue(showRecheckEntry(pending.copy(result = OperationResult.NoBackup)))
-        val record = planChange(base, ChangeTarget(passkey = OP))
-        assertFalse(showRecheckEntry(pending.copy(result = OperationResult.Unverifiable(record))))
-        val mismatch = OperationResult.Mismatch(Conflict(record, base), blockedNewChange = false)
-        assertFalse(showRecheckEntry(pending.copy(result = mismatch)))
-        assertFalse(showRecheckEntry(MainUiState(hasPendingCheck = false, result = failed)))
-    }
-
     @Test fun pendingCheckSurvivesAnotherFailedOperation() = scope.runTest {
         store.commit(PersistedState(pending = planChange(base, ChangeTarget(passkey = OP))))
         settings.stored[CredentialKey.ENABLED] = Present(X.flatten() + ":" + OP.flatten())
@@ -292,8 +289,8 @@ class MainViewModelTest {
         settings.readError = null
         vm.onRecheckClicked()
         advanceUntilIdle()
-        assertTrue(vm.state.value.result is OperationResult.Verified)
-        assertNull(vm.state.value.resultTarget)
+        assertEquals(ChangeKind.PASSKEY, (vm.state.value.result as OperationResult.Verified).kind)
+        assertEquals(UserAction.RECHECK, vm.state.value.resultAction)
         assertFalse(showRecheckEntry(vm.state.value))
     }
 
@@ -301,8 +298,7 @@ class MainViewModelTest {
         // 切换已核对，但清理记录没落盘
         file.shouldFail = { it[KEY_PENDING] == null }
         val vm = connectedViewModel()
-        vm.select(OP)
-        vm.onSwitchClicked()
+        vm.onPasskeyChosen(OP)
         advanceUntilIdle()
         assertTrue(vm.state.value.result is OperationResult.Verified)
         assertTrue(showRecheckEntry(vm.state.value))
@@ -322,7 +318,7 @@ class MainViewModelTest {
         vm.onReadCurrentClicked()
         advanceUntilIdle()
         assertEquals(5000L, vm.state.value.currentReadAtMillis)
-        assertEquals("小米密码管理", vm.state.value.currentAutofillLabel)
+        assertEquals("小米密码管理", displayNameOf(vm.state.value.autofillServices, vm.state.value.current!!.autofill))
     }
 
     @Test fun refreshRereadsValuesChangedOutsideTheApp() = scope.runTest {
@@ -333,7 +329,7 @@ class MainViewModelTest {
         vm.onReadCurrentClicked()
         advanceUntilIdle()
         assertEquals(Present(OP.flatten()), vm.state.value.current?.primary)
-        assertNull(vm.state.value.currentAutofillLabel)
+        assertNull(displayNameOf(vm.state.value.autofillServices, vm.state.value.current!!.autofill))
         assertEquals(9000L, vm.state.value.currentReadAtMillis)
     }
 
@@ -387,7 +383,7 @@ class MainViewModelTest {
 
     @Test fun operationsReuseOneConnection() = scope.runTest {
         val vm = connectedViewModel()
-        vm.select(OP); vm.onSwitchClicked(); advanceUntilIdle()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
         vm.onReadCurrentClicked(); advanceUntilIdle()
         assertEquals(listOf(ChannelKind.SHIZUKU), channels.kinds)
         assertFalse(settings.closed)
@@ -399,6 +395,26 @@ class MainViewModelTest {
         vm.onReadCurrentClicked(); advanceUntilIdle()
         assertEquals(OperationResult.NotConnected, vm.state.value.result)
         assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        assertTrue(settings.writes.isEmpty())
+    }
+
+    @Test fun manualDisconnectDuringOperationKeepsStorageFailure() = scope.runTest {
+        val vm = connectedViewModel()
+        // 记录没落盘，写系统设置之前就失败
+        file.shouldFail = { it[KEY_PENDING] != null }
+        var tapped = false
+        settings.beforeRead = {
+            // 断开推迟到这次读写结束
+            if (!tapped) {
+                tapped = true
+                vm.onDisconnectClicked()
+            }
+        }
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        // 失败与连接无关，不能改报成「请先连接」
+        val result = vm.state.value.result as OperationResult.Failed
+        assertEquals(RollbackResult.NotNeeded, result.rollback)
         assertTrue(settings.writes.isEmpty())
     }
 
@@ -428,6 +444,95 @@ class MainViewModelTest {
         assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
         assertNull(vm.state.value.wirelessFailure)
         assertFalse(vm.state.value.guideOpen)
+    }
+
+    @Test fun shizukuBinderArrivingAfterStartConnectsSilently() = scope.runTest {
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals(Tab.CONNECT, vm.state.value.tab)
+        assertEquals(ShizukuState.UNAVAILABLE, vm.state.value.shizuku)
+        shizuku = ShizukuState.READY
+        vm.onShizukuChanged()
+        assertEquals(ShizukuState.READY, vm.state.value.shizuku)
+        assertEquals(Tab.SWITCH, vm.state.value.tab)
+        advanceUntilIdle()
+        assertEquals(ConnectionState.Connected(ChannelKind.SHIZUKU), vm.state.value.connection)
+        assertEquals(listOf(ChannelKind.SHIZUKU), channels.kinds)
+        assertEquals(base, vm.state.value.current)
+    }
+
+    @Test fun shizukuBinderAfterUserActionDoesNotTakeOver() = scope.runTest {
+        val touches = listOf<(MainViewModel) -> Unit>(
+            { it.selectTab(Tab.SWITCH); it.selectTab(Tab.CONNECT) },
+            { it.onReadCurrentClicked() },
+            { it.onRestoreClicked() },
+            { it.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING) },     // 时间线停在配对步骤，还没去连
+        )
+        for (touch in touches) {
+            shizuku = ShizukuState.UNAVAILABLE
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.onWirelessInputsChanged(readyInputs.copy(paired = false))
+            touch(vm)
+            advanceUntilIdle()
+            val guideOpen = vm.state.value.guideOpen
+            shizuku = ShizukuState.READY
+            vm.onShizukuChanged()
+            advanceUntilIdle()
+            // 用户已经动过界面，不替他切页或连接
+            assertEquals(Tab.CONNECT, vm.state.value.tab)
+            assertTrue(channels.kinds.isEmpty())
+            assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+            assertEquals(ShizukuState.READY, vm.state.value.shizuku)
+            assertEquals(guideOpen, vm.state.value.guideOpen)
+        }
+    }
+
+    @Test fun shizukuBinderWhileConnectingOrConnectedDoesNotTakeOver() = scope.runTest {
+        paired = true
+        val gate = CompletableDeferred<Unit>()
+        channels.gate = gate   // 静默连接还在进行
+        val vm = viewModel()
+        runCurrent()
+        assertTrue(vm.state.value.connection is ConnectionState.Connecting)
+        shizuku = ShizukuState.READY
+        vm.onShizukuChanged()
+        runCurrent()
+        assertEquals(listOf(ChannelKind.WIRELESS_DEBUGGING), channels.kinds)
+        // 连上之后 binder 再次到达也不换通道
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        vm.onShizukuChanged()
+        advanceUntilIdle()
+        assertEquals(listOf(ChannelKind.WIRELESS_DEBUGGING), channels.kinds)
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        // 已不在启动窗口里，按会话自己的规则重连，不改连 Shizuku
+        vm.onBackground()
+        advanceTimeBy(30_001)
+        assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        vm.onShizukuChanged()
+        advanceUntilIdle()
+        assertEquals(listOf(ChannelKind.WIRELESS_DEBUGGING), channels.kinds)
+    }
+
+    @Test fun startupShizukuConnectIsTriedOnceAndSilently() = scope.runTest {
+        channels.next = { ChannelOpenResult.Error("Shizuku is not running") }
+        val vm = viewModel()
+        advanceUntilIdle()
+        shizuku = ShizukuState.READY
+        vm.onShizukuChanged()
+        advanceUntilIdle()
+        // 静默失败不记原因
+        assertEquals(listOf(ChannelKind.SHIZUKU), channels.kinds)
+        assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        assertNull(vm.state.value.shizukuFailure)
+        assertNull(vm.state.value.result)
+        assertEquals(Tab.SWITCH, vm.state.value.tab)
+        // 启动时只试一次
+        vm.onShizukuChanged()
+        advanceUntilIdle()
+        assertEquals(1, channels.kinds.size)
     }
 
     @Test fun wirelessConnectOpensGuideAtFirstUnmetStep() = scope.runTest {
@@ -507,6 +612,18 @@ class MainViewModelTest {
         assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
     }
 
+    @Test fun connectingAfterPairingRemovesPairingNotification() = scope.runTest {
+        val vm = viewModel()
+        vm.onWirelessInputsChanged(readyInputs.copy(paired = false))
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        advanceUntilIdle()
+        vm.onPairingCompleted()
+        vm.onWirelessInputsChanged(readyInputs)
+        advanceUntilIdle()
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        assertEquals(1, pairingStops)
+    }
+
     @Test fun guideCancelStopsPairing() = scope.runTest {
         val vm = viewModel()
         vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
@@ -561,8 +678,7 @@ class MainViewModelTest {
 
     @Test fun operationAfterIdleDisconnectReconnectsAndContinues() = scope.runTest {
         val vm = idleDisconnectedViewModel()
-        vm.select(OP)
-        vm.onSwitchClicked()
+        vm.onPasskeyChosen(OP)
         runCurrent()
         assertTrue(vm.state.value.result is OperationResult.Verified)
         assertEquals(2, channels.kinds.size)
@@ -571,8 +687,7 @@ class MainViewModelTest {
     @Test fun failedSilentReconnectIsNotRetriedLater() = scope.runTest {
         val vm = idleDisconnectedViewModel()
         channels.next = { ChannelOpenResult.Error("Shizuku is not running") }
-        vm.select(OP)
-        vm.onSwitchClicked()
+        vm.onPasskeyChosen(OP)
         runCurrent()
         assertEquals(OperationResult.NotConnected, vm.state.value.result)
         // 通道恢复后也不补做这次操作
@@ -580,6 +695,26 @@ class MainViewModelTest {
         advanceUntilIdle()
         assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
         assertTrue(settings.writes.isEmpty())
+    }
+
+    @Test fun silentReconnectClosesOpenGuide() = scope.runTest {
+        val vm = idleDisconnectedViewModel()
+        channels.next = { kind ->
+            if (kind == ChannelKind.WIRELESS_DEBUGGING) ChannelOpenResult.WirelessDebuggingUnavailable else ChannelOpenResult.Ready(settings)
+        }
+        vm.onWirelessInputsChanged(readyInputs)
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        assertEquals(1, vm.state.value.connectFailures)
+        assertEquals(ChannelOpenResult.WirelessDebuggingUnavailable, vm.state.value.wirelessFailure)
+        // 操作前静默重连的是上一次的 Shizuku
+        vm.onReadCurrentClicked()
+        runCurrent()
+        assertEquals(ConnectionState.Connected(ChannelKind.SHIZUKU), vm.state.value.connection)
+        assertFalse(vm.state.value.guideOpen)
+        assertEquals(0, vm.state.value.connectFailures)
+        assertNull(vm.state.value.wirelessFailure)
     }
 
     @Test fun backgroundThenForegroundReconnectsAndRereads() = scope.runTest {
@@ -598,8 +733,7 @@ class MainViewModelTest {
     @Test fun valuesStayAfterDisconnect() = scope.runTest {
         now = 5000L
         val vm = connectedViewModel()
-        vm.select(OP)
-        vm.onSwitchClicked()
+        vm.onPasskeyChosen(OP)
         advanceUntilIdle()
         val before = vm.state.value
         assertTrue(before.result is OperationResult.Verified)
@@ -611,5 +745,317 @@ class MainViewModelTest {
         assertEquals(before.current, after.current)
         assertEquals(before.currentReadAtMillis, after.currentReadAtMillis)
         assertEquals(before.result, after.result)
+    }
+
+    @Test fun mismatchLocksChangesUntilUserChooses() = scope.runTest {
+        store.commit(PersistedState(pending = planChange(base, ChangeTarget(OP, OP_AF))))
+        settings.stored[CredentialKey.ENABLED] = Present(X.flatten() + ":" + OP.flatten())
+        settings.stored[CredentialKey.PRIMARY] = Present(OP.flatten())
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        assertTrue((vm.state.value.result as OperationResult.Mismatch).blockedNewChange)
+        assertTrue(changesLocked(vm.state.value))
+        assertEquals(base.autofill, settings[CredentialKey.AUTOFILL])
+        vm.onDisconnectClicked()
+        vm.onAcceptPendingClicked()                       // 不需要连接
+        assertFalse(vm.state.value.hasPending)
+        assertFalse(changesLocked(vm.state.value))
+    }
+
+    @Test fun refreshKeepsMismatchChoices() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Mismatch)
+        // 刷新照常可用，但不丢掉等用户选择的提示
+        settings.stored[CredentialKey.PRIMARY] = Present(BW.flatten())
+        now = 7000L
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Mismatch)
+        assertTrue(changesLocked(vm.state.value))
+        assertEquals(Present(BW.flatten()), vm.state.value.current?.primary)
+        assertEquals(7000L, vm.state.value.currentReadAtMillis)
+    }
+
+    @Test fun failedRefreshKeepsMismatchChoices() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        val mismatch = vm.state.value.result as OperationResult.Mismatch
+        // 刷新失败不影响不一致的结论和两个选择
+        settings.readError = RuntimeException("boom")
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertEquals(mismatch, vm.state.value.result)
+        // 未连接时刷新也不顶掉它
+        settings.readError = null
+        vm.onDisconnectClicked()
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        assertEquals(mismatch, vm.state.value.result)
+        assertTrue(changesLocked(vm.state.value))
+        // 接受当前配置不需要连接
+        vm.onAcceptPendingClicked()
+        assertFalse(vm.state.value.hasPending)
+        assertFalse(changesLocked(vm.state.value))
+    }
+
+    @Test fun acceptThatCannotBeSavedSaysSo() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAcceptPendingClicked()
+        assertTrue(vm.state.value.hasPending)
+        assertNull(vm.state.value.result)
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        file.shouldFail = { true }
+        vm.onAcceptPendingClicked()
+        assertEquals(
+            OperationResult.Failed("无法保存，请检查存储空间后重试。", RollbackResult.NotNeeded),
+            vm.state.value.result,
+        )
+        assertTrue(vm.state.value.hasPending)
+    }
+
+    @Test fun acceptIgnoredWhileAnotherOperationRuns() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Mismatch)
+        // 重新核对进行中，不能同时改存储
+        settings.beforeRead = { vm.onAcceptPendingClicked() }
+        vm.onRecheckClicked(); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Mismatch)
+        assertTrue(vm.state.value.hasPending)
+    }
+
+    @Test fun restoreShowsPreviewBeforeWriting() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        val writes = settings.writes.size
+        vm.onRestoreClicked(); advanceUntilIdle()
+        assertNotNull(vm.state.value.restorePreview)
+        assertEquals(writes, settings.writes.size)
+        vm.onRestoreConfirmed(); advanceUntilIdle()
+        assertEquals(ChangeKind.RESTORE, (vm.state.value.result as OperationResult.Verified).kind)
+        assertNull(vm.state.value.restorePreview)
+        assertNull(store.load().backup)
+    }
+
+    @Test fun restoreDismissedWritesNothing() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        val writes = settings.writes.size
+        vm.onRestoreClicked(); advanceUntilIdle()
+        vm.onRestoreDismissed()
+        assertNull(vm.state.value.restorePreview)
+        // 确认框关掉后迟到的点击也不写
+        vm.onRestoreConfirmed(); advanceUntilIdle()
+        assertEquals(writes, settings.writes.size)
+        assertNotNull(store.load().backup)
+    }
+
+    @Test fun choosingPasskeyProviderOffersUndo() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        assertEquals(ChangeKind.PASSKEY, (vm.state.value.result as OperationResult.Verified).kind)
+        assertTrue(vm.state.value.hasUndo)
+        assertTrue(undoOnResultBar(vm.state.value))
+    }
+
+    @Test fun choosingAutofillServiceWritesAutofill() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        assertEquals(Present(OP_AF.flatten()), settings[CredentialKey.AUTOFILL])
+        assertEquals(ChangeKind.AUTOFILL, (vm.state.value.result as OperationResult.Verified).kind)
+    }
+
+    @Test fun unifyThenUndoRestoresAllThree() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onUnifyChosen(OP, OP_AF); advanceUntilIdle()
+        assertEquals(ChangeKind.UNIFY, (vm.state.value.result as OperationResult.Verified).kind)
+        vm.onUndoClicked(); advanceUntilIdle()
+        assertEquals(ChangeKind.UNDO, (vm.state.value.result as OperationResult.Verified).kind)
+        assertEquals(base, stored())
+        assertFalse(vm.state.value.hasUndo)
+    }
+
+    @Test fun removedTargetWritesNothing() = scope.runTest {
+        val vm = connectedViewModel()
+        providerSource.autofill = fakeAutofill.filter { it.component != OP_AF }
+        vm.onUnifyChosen(OP, OP_AF); advanceUntilIdle()
+        assertEquals(OperationResult.TargetUnavailable, vm.state.value.result)
+        assertTrue(settings.writes.isEmpty())
+        assertEquals(listOf(X_AF), vm.state.value.autofillServices.map { it.component })
+        assertEquals(listOf("com.xiaomi.passkey"), vm.state.value.unifyCandidates.map { it.packageName })
+    }
+
+    @Test fun undoBlockedWhenChangedElsewhere() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        settings.stored[CredentialKey.PRIMARY] = Present(BW.flatten())
+        val writes = settings.writes.size
+        vm.onUndoClicked(); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.ChangedElsewhere)
+        assertFalse(vm.state.value.hasUndo)
+        assertEquals(writes, settings.writes.size)
+        assertEquals(Present(BW.flatten()), vm.state.value.current?.primary)
+    }
+
+    @Test fun staleRestorePreviewAsksAgain() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        vm.onRestoreClicked(); advanceUntilIdle()
+        assertFalse(vm.state.value.restorePreviewChanged)
+        settings.stored[CredentialKey.AUTOFILL] = Present(OP_AF.flatten())
+        val writes = settings.writes.size
+        vm.onRestoreConfirmed(); advanceUntilIdle()
+        assertEquals(Present(OP_AF.flatten()), vm.state.value.restorePreview!!.current.autofill)
+        assertTrue(vm.state.value.restorePreviewChanged)
+        assertEquals(writes, settings.writes.size)
+        // 卡片和确认框要显示同一份值
+        assertEquals(Present(OP_AF.flatten()), vm.state.value.current?.autofill)
+    }
+
+    @Test fun restoreDialogStaysWhileRestoring() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        vm.onRestoreClicked(); advanceUntilIdle()
+        var previewWhileWriting: Any? = null
+        settings.beforeWrite = {
+            // 已在写入，点「取消」不会停下，确认框也不关
+            vm.onRestoreDismissed()
+            previewWhileWriting = vm.state.value.restorePreview
+        }
+        vm.onRestoreConfirmed(); advanceUntilIdle()
+        assertNotNull(previewWhileWriting)
+        assertEquals(ChangeKind.RESTORE, (vm.state.value.result as OperationResult.Verified).kind)
+        assertNull(vm.state.value.restorePreview)
+    }
+
+    @Test fun revertFromMismatchRestoresBeforeValues() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Mismatch)
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        assertEquals(ChangeKind.REVERT, (vm.state.value.result as OperationResult.Verified).kind)
+        assertEquals(base, stored())
+        assertFalse(vm.state.value.hasPending)
+        assertFalse(changesLocked(vm.state.value))
+    }
+
+    @Test fun redoRestoreForV1RecordAcceptsThenPreviews() = scope.runTest {
+        // 旧格式的恢复记录没有恢复前的值
+        file.commit(mapOf("backup" to V1_BACKUP, KEY_PENDING to V1_PENDING_RESTORE))
+        val vm = connectedViewModel()
+        vm.onRecheckClicked(); advanceUntilIdle()
+        val mismatch = vm.state.value.result as OperationResult.Mismatch
+        assertFalse(mismatch.conflict.record.canRevert)
+        vm.onRedoRestoreClicked(); advanceUntilIdle()
+        assertFalse(vm.state.value.hasPending)
+        assertNotNull(vm.state.value.restorePreview)
+        assertTrue(settings.writes.isEmpty())
+    }
+
+    @Test fun reopenedAppOffersEntriesWithoutConnecting() = scope.runTest {
+        val change = planChange(base, ChangeTarget(passkey = OP))
+        store.commit(PersistedState(backup = Backup(base, 1L), pending = change, undo = change))
+        val vm = viewModel()
+        advanceUntilIdle()
+        with(vm.state.value) {
+            assertTrue(hasUndo)
+            assertTrue(hasPending)
+        }
+        vm.onUndoClicked(); advanceUntilIdle()
+        assertEquals(OperationResult.NotConnected, vm.state.value.result)
+        vm.onRecheckClicked(); advanceUntilIdle()
+        assertEquals(OperationResult.NotConnected, vm.state.value.result)
+        vm.onRestoreClicked(); advanceUntilIdle()
+        assertEquals(OperationResult.NotConnected, vm.state.value.result)
+        assertTrue(channels.kinds.isEmpty())
+    }
+
+    @Test fun noChangeKeepsUndo() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.NoChange)
+        assertTrue(vm.state.value.hasUndo)
+    }
+
+    @Test fun secondTapWhileBusyIsIgnored() = scope.runTest {
+        paired = true
+        val gate = CompletableDeferred<Unit>()
+        channels.gate = gate
+        val vm = viewModel()
+        runCurrent()
+        assertTrue(vm.state.value.connection is ConnectionState.Connecting)
+        vm.onPasskeyChosen(OP)
+        assertTrue(vm.state.value.busy)
+        vm.onPasskeyChosen(OP)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(ChangeKind.PASSKEY, (vm.state.value.result as OperationResult.Verified).kind)
+        assertEquals(2, settings.writes.size)
+        assertEquals(1, channels.kinds.size)
+    }
+
+    @Test fun displayNameHandlesUnsetEmptyAndUnknown() {
+        assertNull(displayNameOf(fakeAutofill, SettingValue.Unset))
+        assertNull(displayNameOf(fakeAutofill, Present("")))
+        assertEquals("1Password", displayNameOf(fakeAutofill, Present("com.onepassword.android/.Autofill")))
+        assertEquals("gone.pkg", displayNameOf(fakeAutofill, Present("gone.pkg/.Svc")))
+        assertEquals("garbage", displayNameOf(fakeAutofill, Present("garbage")))
+    }
+
+    @Test fun entryVisibilityRules() {
+        val record = planChange(base, ChangeTarget(passkey = OP))
+        val failed = OperationResult.Failed("x", RollbackResult.NotNeeded)
+        val mismatch = OperationResult.Mismatch(Conflict(record, base), blockedNewChange = false)
+        fun verified(kind: ChangeKind) = OperationResult.Verified(kind, base)
+        val read = MainUiState(current = base)
+
+        for (kind in listOf(ChangeKind.PASSKEY, ChangeKind.AUTOFILL, ChangeKind.UNIFY)) {
+            val changed = read.copy(hasUndo = true, result = verified(kind))
+            assertTrue(undoOnResultBar(changed))
+            assertFalse(showUndoEntry(changed))
+        }
+        // 撤销记录还在但结果条换成了别的，需要单独的入口
+        for (other in listOf(verified(ChangeKind.REVERT), OperationResult.NoChange(base), failed, null)) {
+            val state = read.copy(hasUndo = true, result = other)
+            assertFalse(undoOnResultBar(state))
+            assertTrue(showUndoEntry(state))
+        }
+        assertFalse(undoOnResultBar(read.copy(result = verified(ChangeKind.PASSKEY))))
+        assertFalse(showUndoEntry(read.copy(result = verified(ChangeKind.PASSKEY))))
+
+        // 别的操作失败后，入口还在
+        val pending = read.copy(hasPending = true)
+        assertTrue(showRecheckEntry(pending))
+        assertTrue(showRecheckEntry(pending.copy(result = failed)))
+        assertTrue(showRecheckEntry(pending.copy(result = OperationResult.NoBackup)))
+        // 结果条自己带了按钮，页面上只留一个入口
+        assertFalse(showRecheckEntry(pending.copy(result = OperationResult.Unverifiable(record))))
+        assertFalse(showRecheckEntry(pending.copy(result = mismatch)))
+        assertFalse(showRecheckEntry(read.copy(result = failed)))
+
+        assertFalse(changesLocked(read))
+        assertTrue(canPick(read))
+        assertTrue(canUseExisting(read))
+        assertFalse(canPick(read.copy(busy = true)))
+        assertFalse(canUseExisting(read.copy(busy = true)))
+
+        // 没读到过当前值时不能选新的，但可以撤销和恢复
+        val reopened = MainUiState(current = null, hasUndo = true)
+        assertFalse(canPick(reopened))
+        assertTrue(canUseExisting(reopened))
+        assertTrue(showUndoEntry(reopened))
+
+        val locked = pending.copy(hasUndo = true, result = mismatch)
+        assertTrue(changesLocked(locked))
+        assertFalse(canPick(locked))
+        assertFalse(canUseExisting(locked))
+        // 记录已不在，或只是无法核对时都不锁
+        assertFalse(changesLocked(read.copy(result = mismatch)))
+        assertFalse(changesLocked(pending.copy(result = OperationResult.Unverifiable(record))))
     }
 }

@@ -68,14 +68,6 @@ fun providerDisplayName(
     return "$name（$suffix）"
 }
 
-/** 密码填充不是刚选的管理器时返回它的名称，用于提示；否则返回 null。 */
-fun autofillNotice(autofill: SettingValue, target: ComponentId, labelOf: (String) -> String?): String? {
-    val raw = (autofill as? SettingValue.Present)?.raw?.takeIf { it.isNotEmpty() } ?: return null
-    val packageName = ComponentId.parse(raw)?.packageName ?: raw.substringBefore('/')
-    if (packageName == target.packageName) return null
-    return labelOf(packageName) ?: packageName
-}
-
 /** 保证列表里没有完全相同的名称。 */
 fun distinctDisplayNames(entries: List<ProviderEntry>): List<ProviderEntry> {
     fun List<ProviderEntry>.renameDuplicates(suffixOf: (ProviderEntry, List<ProviderEntry>) -> String): List<ProviderEntry> {

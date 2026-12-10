@@ -1,7 +1,6 @@
 package io.github.littlemiaoo.passkeyswitch.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PresentationTest {
@@ -19,20 +18,6 @@ class PresentationTest {
 
     @Test fun missingAppLabelFallsBackToPackage() =
         assertEquals("com.foo", providerDisplayName(null, null, "com.foo.S", "com.foo", false))
-
-    @Test fun noNoticeWhenAutofillIsTargetPackage() =
-        assertNull(autofillNotice(SettingValue.Present("com.onepassword.android/.Autofill"), OP) { "1Password" })
-
-    @Test fun noticeNamesOtherAutofillProvider() =
-        assertEquals("小米密码管理", autofillNotice(SettingValue.Present("com.xiaomi.passkey/.Autofill"), OP) { "小米密码管理" })
-
-    @Test fun noticeFallsBackToPackageName() =
-        assertEquals("com.xiaomi.passkey", autofillNotice(SettingValue.Present("com.xiaomi.passkey/.Autofill"), OP) { null })
-
-    @Test fun noNoticeWhenAutofillUnsetOrEmpty() {
-        assertNull(autofillNotice(SettingValue.Unset, OP) { null })
-        assertNull(autofillNotice(SettingValue.Present(""), OP) { null })
-    }
 
     @Test fun duplicateNamesAreMadeDistinct() {
         val sameLabelA = ProviderEntry(ComponentId("com.foo", "com.foo.PasskeySvc"), "Foo（通行密钥）", false)
