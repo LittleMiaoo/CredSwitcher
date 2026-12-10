@@ -1,0 +1,85 @@
+package io.github.littlemiaoo.passkeyswitch.core
+
+val X = ComponentId("com.xiaomi.passkey", "com.xiaomi.passkey.ProviderService")
+val OP = ComponentId("com.onepassword.android", "com.onepassword.android.CredentialService")
+val BW = ComponentId("com.x8bit.bitwarden", "com.x8bit.bitwarden.CredentialProviderService")
+
+class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMap()) : PrivilegedSettings {
+    val stored: MutableMap<CredentialKey, SettingValue> =
+        initial.filterValues { it is SettingValue.Present }.toMutableMap()
+
+    // 只记录成功的写入
+    val writes = mutableListOf<Pair<CredentialKey, SettingValue>>()
+
+    // 只让第一次写入失败，之后恢复正常
+    var failWritesOn: Set<CredentialKey> = emptySet()
+
+    var failAllWritesAfterFirstFailure = false
+
+    var readOverride: ((CredentialKey, SettingValue) -> SettingValue)? = null
+
+    var readError: Throwable? = null
+
+    // reconnect() 成功后恢复为 true
+    var connected = true
+
+    var disconnectAfterWrites: Int? = null
+    var reconnectSucceeds = true
+    var reconnectCount = 0
+    var closed = false
+
+    private val alreadyFailed = mutableSetOf<CredentialKey>()
+
+    operator fun get(key: CredentialKey): SettingValue = stored[key] ?: SettingValue.Unset
+
+    override suspend fun read(key: CredentialKey): SettingValue {
+        readError?.let { throw it }
+        if (!connected) throw ChannelLostException("fake: disconnected")
+        val value = this[key]
+        return readOverride?.invoke(key, value) ?: value
+    }
+
+    override suspend fun write(key: CredentialKey, value: SettingValue) {
+        require(key.writable)
+        if (!connected) throw ChannelLostException("fake: disconnected")
+        val failFirst = key in failWritesOn && alreadyFailed.add(key)
+        if (failFirst || (failAllWritesAfterFirstFailure && alreadyFailed.isNotEmpty())) {
+            throw CommandFailedException(1, "injected")
+        }
+        if (value is SettingValue.Present) stored[key] = value else stored.remove(key)
+        writes += key to value
+        if (writes.size == disconnectAfterWrites) connected = false
+    }
+
+    override suspend fun reconnect(): Boolean {
+        reconnectCount++
+        if (reconnectSucceeds) connected = true
+        return reconnectSucceeds
+    }
+
+    override fun close() {
+        closed = true
+    }
+}
+
+fun fakeSettingsOf(snapshot: CredentialSnapshot) = FakePrivilegedSettings(
+    mapOf(
+        CredentialKey.ENABLED to snapshot.enabled,
+        CredentialKey.PRIMARY to snapshot.primary,
+        CredentialKey.AUTOFILL to snapshot.autofill,
+    ),
+)
+
+class InMemoryBackupStore : BackupStore {
+    private var value: Backup? = null
+    override fun load() = value
+    override fun save(backup: Backup) { value = backup }
+    override fun clear() { value = null }
+}
+
+class InMemoryPendingCheckStore : PendingCheckStore {
+    private var value: PendingCheck? = null
+    override fun load() = value
+    override fun save(check: PendingCheck) { value = check }
+    override fun clear() { value = null }
+}
