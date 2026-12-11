@@ -43,6 +43,7 @@ import io.github.littlemiaoo.passkeyswitch.core.WirelessInputs
 import io.github.littlemiaoo.passkeyswitch.core.X
 import io.github.littlemiaoo.passkeyswitch.core.X_AF
 import io.github.littlemiaoo.passkeyswitch.core.fakeSettingsOf
+import io.github.littlemiaoo.passkeyswitch.core.components
 import io.github.littlemiaoo.passkeyswitch.core.newStateStore
 import io.github.littlemiaoo.passkeyswitch.core.planChange
 import kotlinx.coroutines.CompletableDeferred
@@ -73,6 +74,9 @@ internal val fakeAutofill = listOf(
     ProviderEntry(OP_AF, "1Password", isSystem = false),
     ProviderEntry(X_AF, "小米密码管理", isSystem = true),
 )
+
+// 不在 fakeProviders 里
+private val C = ComponentId("c.pkg", "c.pkg.Svc")
 
 internal class FakeProviderSource : ProviderSource {
     var list = fakeProviders
@@ -1363,6 +1367,74 @@ class MainViewModelTest {
         assertTrue(showRecheckEntry(unfinished))
     }
 
+    @Test fun otherProvidersSavedWritesEnabledListAndShowsUndo() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onOtherProvidersSaved(setOf(OP), emptySet())
+        advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Verified)
+        assertEquals(UserAction.PASSKEY, vm.state.value.resultAction)
+        assertEquals(setOf(X, OP), settings[CredentialKey.ENABLED].components())
+        assertEquals(setOf(X, OP), vm.state.value.current!!.enabled.components())
+        assertTrue(undoOnResultBar(vm.state.value))
+    }
+
+    @Test fun otherProvidersSavedWithUninstalledTargetWritesNothing() = scope.runTest {
+        val vm = connectedViewModel()
+        providerSource.list = fakeProviders.filter { it.component != OP }
+        vm.onOtherProvidersSaved(setOf(OP), emptySet())
+        advanceUntilIdle()
+        assertEquals(OperationResult.TargetUnavailable, vm.state.value.result)
+        assertTrue(settings.writes.isEmpty())
+        assertEquals(providerSource.list, vm.state.value.providers)
+    }
+
+    @Test fun otherProvidersSavedWithNothingToggledDoesNothing() = scope.runTest {
+        val vm = connectedViewModel()
+        val before = vm.state.value.result
+        vm.onOtherProvidersSaved(emptySet(), emptySet())
+        advanceUntilIdle()
+        assertEquals(before, vm.state.value.result)
+        assertTrue(settings.writes.isEmpty())
+    }
+
+    @Test fun revertThatWouldBreakPrimaryKeepsMismatchWithNotice() = scope.runTest {
+        store.commit(
+            PersistedState(
+                pending = planChange(
+                    CredentialSnapshot(Present("${X.flatten()}:${BW.flatten()}"), Present(X.flatten()), base.autofill),
+                    ChangeTarget(enable = setOf(OP), disable = setOf(BW)),
+                ),
+            ),
+        )
+        settings.stored[CredentialKey.ENABLED] = Present("${X.flatten()}:${OP.flatten()}:${BW.flatten()}")
+        val vm = connectedViewModel()
+        vm.onRecheckClicked(); advanceUntilIdle()
+        val mismatch = vm.state.value.result as OperationResult.Mismatch
+        // changedSinceShown 只看记录涉及的项，看不出首选在别处变了
+        settings.stored[CredentialKey.PRIMARY] = Present(OP.flatten())
+        val writes = settings.writes.size
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        val kept = vm.state.value.result as OperationResult.Mismatch
+        assertEquals(mismatch.conflict.record, kept.conflict.record)
+        // 实际值取自拦下时的快照，不沿用显示时的旧值
+        assertEquals(Present(OP.flatten()), kept.conflict.actual.primary)
+        assertEquals(Present(OP.flatten()), vm.state.value.current!!.primary)
+        assertEquals(Notice.REVERT_BREAKS_PRIMARY, vm.state.value.notice)
+        assertTrue(vm.state.value.hasPending)
+        assertTrue(changesLocked(vm.state.value))
+        assertEquals(writes, settings.writes.size)
+    }
+
+    @Test fun undoThatWouldBreakPrimaryReportsUndoAction() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onOtherProvidersSaved(setOf(OP), emptySet()); advanceUntilIdle()
+        settings.stored[CredentialKey.PRIMARY] = Present(OP.flatten())
+        vm.onUndoClicked(); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.PrimaryWouldBreak)
+        assertEquals(UserAction.UNDO, vm.state.value.resultAction)
+        assertFalse(vm.state.value.hasUndo)
+    }
+
     @Test fun otherEnabledCountExcludesPrimaryAndUninstalled() {
         val gone = "com.example.gone/.Svc"
         val current = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}:$gone"), Present(X.flatten()), Unset)
@@ -1391,6 +1463,53 @@ class MainViewModelTest {
         assertNull(packageLineOf(fakeProviders, Present("")))
         assertNull(packageLineOf(fakeProviders, Present("credential-provider")))
         assertNull(packageLineOf(fakeProviders, Present("com.example.gone/.Svc")))
+    }
+
+    private val OP2 = ComponentId(OP.packageName, "com.onepassword.android.Second")
+    private val entries2 = fakeProviders + ProviderEntry(OP2, "1Password（二）", isSystem = false)
+
+    private val opCandidate = UnifyCandidate(
+        OP.packageName, "1Password",
+        providers = listOf(ProviderEntry(OP, "1Password", isSystem = false), ProviderEntry(OP2, "1Password（二）", isSystem = false)),
+        autofill = listOf(ProviderEntry(OP_AF, "1Password", isSystem = false)),
+    )
+
+    @Test fun unifyCandidateIsCurrentWhenPrimaryComponentsAllBelongToIt() {
+        val both = CredentialSnapshot(Unset, Present("${OP.flatten()}:${OP2.flatten()}"), Present(OP_AF.flatten()))
+        assertTrue(opCandidate.isCurrent(both))
+    }
+
+    @Test fun unifyCandidateIsNotCurrentWhenAPrimaryComponentBelongsElsewhere() {
+        val mixed = CredentialSnapshot(Unset, Present("${OP.flatten()}:${X.flatten()}"), Present(OP_AF.flatten()))
+        assertFalse(opCandidate.isCurrent(mixed))
+    }
+
+    @Test fun unifyCandidateIsCurrentForSingleComponentAndNeedsAutofillMatch() {
+        assertTrue(opCandidate.isCurrent(CredentialSnapshot(Unset, Present(OP.flatten()), Present(OP_AF.flatten()))))
+        assertFalse(opCandidate.isCurrent(CredentialSnapshot(Unset, Present(OP.flatten()), Present(X_AF.flatten()))))
+        assertFalse(opCandidate.isCurrent(CredentialSnapshot(Unset, Present(""), Present(OP_AF.flatten()))))
+        assertFalse(opCandidate.isCurrent(CredentialSnapshot(Unset, Unset, Present(OP_AF.flatten()))))
+    }
+
+    @Test fun primaryNameJoinsMultipleComponents() {
+        assertEquals("小米密码管理、1Password", primaryNameOf(fakeProviders, Present("${X.flatten()}:${OP.flatten()}")))
+        assertEquals("小米密码管理", primaryNameOf(fakeProviders, Present(X.flatten())))
+        assertNull(primaryNameOf(fakeProviders, Present("")))
+        assertNull(primaryNameOf(fakeProviders, Unset))
+        assertEquals("gone.pkg", primaryNameOf(fakeProviders, Present("gone.pkg/.A:gone.pkg/.B")))
+    }
+
+    @Test fun primaryPackageOfSameAppOnly() {
+        assertEquals(OP.packageName, primaryPackageOf(Present("${OP.flatten()}:${OP2.flatten()}")))
+        assertNull(primaryPackageOf(Present("${X.flatten()}:${OP.flatten()}")))
+        assertNull(primaryPackageOf(Present("")))
+        assertEquals(X.packageName, primaryPackageOf(Present(X.flatten())))
+    }
+
+    @Test fun packageLineOfMultiComponentPrimary() {
+        val both = Present("${OP.flatten()}:${OP2.flatten()}")
+        assertEquals(OP.packageName, packageLineOf(entries2, both))
+        assertNull(packageLineOf(fakeProviders, both))
     }
 
     @Test fun readCurrentAlsoRequeriesInstalledLists() = scope.runTest {
@@ -1453,5 +1572,62 @@ class MainViewModelTest {
         assertEquals(PasskeySupport.UNKNOWN, unifyRowTag(app))
         val mixed = app.copy(providers = listOf(app.providers[0], app.providers[1].copy(passkey = PasskeySupport.SUPPORTED)))
         assertNull(unifyRowTag(mixed))
+    }
+
+    private val rows3 = fakeProviders + ProviderEntry(BW, "Bitwarden", isSystem = false)
+
+    private fun List<ProviderEntry>.only(vararg components: ComponentId) = filter { it.component in components }
+
+    @Test fun otherProviderRowsExcludePrimaryComponents() {
+        fun rowsFor(primary: SettingValue) = otherProviderRows(rows3, primary).map { it.component }
+        assertEquals(listOf(OP, BW), rowsFor(Present(X.flatten())))
+        // 首选写成短格式也要认出来
+        assertEquals(listOf(OP, BW), rowsFor(Present("com.xiaomi.passkey/.ProviderService")))
+        assertEquals(listOf(BW), rowsFor(Present("${X.flatten()}:${OP.flatten()}")))
+        assertEquals(listOf(OP, X, BW), rowsFor(Present("")))
+        assertEquals(listOf(OP, X, BW), rowsFor(Unset))
+    }
+
+    @Test fun enabledAmongReadsShortAndFullForms() {
+        val rows = rows3.only(OP, BW)
+        val enabled = Present("com.onepassword.android/.CredentialService:${X.flatten()}")
+        assertEquals(setOf(OP), enabledAmong(rows, enabled))
+    }
+
+    @Test fun canTurnOnStopsAtFour() {
+        assertEquals(4, MAX_OTHER_PROVIDERS)
+        val five = (1..5).map { ComponentId("p$it.pkg", "p$it.pkg.Svc") }
+        assertTrue(canTurnOn(five.take(3).toSet()))
+        assertFalse(canTurnOn(five.take(4).toSet()))
+        assertFalse(canTurnOn(five.toSet()))
+    }
+
+    @Test fun canTurnOnCountsOnlyDraftStillInRows() {
+        val five = (1..5).map { ComponentId("p$it.pkg", "p$it.pkg.Svc") }
+        // 第 4 个已被卸载：仍在草稿里，但已不是行
+        val rows = (five.take(3) + five[4]).map { ProviderEntry(it, it.packageName, isSystem = false) }
+        val draft = five.take(4).toSet()
+        assertFalse(canTurnOn(draft))
+        assertTrue(canTurnOn(rows, draft))
+        assertFalse(canTurnOn(rows, five.take(3).toSet() + five[4]))
+    }
+
+    @Test fun togglesOfIsDiffInRowOrder() {
+        val rows = rows3.only(OP, BW) + ProviderEntry(C, "C", isSystem = false)
+        val toggles = togglesOf(rows, initial = setOf(OP), draft = setOf(C, BW))
+        assertEquals(ProviderToggles(enable = linkedSetOf(BW, C), disable = setOf(OP)), toggles)
+        // 集合相等不看顺序，这里另外检查是按行的顺序
+        assertEquals(listOf(BW, C), toggles!!.enable.toList())
+        assertNull(togglesOf(rows, initial = setOf(OP), draft = setOf(OP)))
+    }
+
+    @Test fun unlistedCountSkipsRowsAndPrimary() {
+        val current = CredentialSnapshot(
+            Present("${X.flatten()}:${OP.flatten()}:gone.pkg/.Svc:garbage:garbage"),
+            Present(X.flatten()),
+            Unset,
+        )
+        // 未安装的算 1 项；重复的无法解析片段按不同字符串算 1 项
+        assertEquals(2, unlistedCount(current, rows3.only(OP)))
     }
 }

@@ -22,14 +22,36 @@ enum class ChangeKind {
     val isUserChange: Boolean get() = this == PASSKEY || this == AUTOFILL || this == UNIFY
 }
 
-/** 读回值的比较方式：SAME 按含义相等，INCLUDES 只要求包含预期组件，NONE 接受未设置或空串。 */
-enum class Match { SAME, INCLUDES, NONE }
+/**
+ * 读回值的比较方式：SAME 按含义相等，INCLUDES 只要求包含预期组件，NONE 接受未设置或空串。
+ * TOGGLES 只看用户拨过的开关，忽略系统另加的组件；它依赖 [KeyChange] 里的两组组件，只能经 [KeyChange.metBy] 比较。
+ */
+enum class Match { SAME, INCLUDES, NONE, TOGGLES }
 
 /** 系统设置里选「无」时写入的是空串，不是删除该项。 */
 val PRIMARY_NONE: SettingValue = SettingValue.Present("")
 
-/** [before] 为 null 表示不知道写入前的值。 */
-data class KeyChange(val key: CredentialKey, val before: SettingValue?, val after: SettingValue, val match: Match)
+/**
+ * [before] 为 null 表示不知道写入前的值。
+ * [turnOn] 和 [turnOff] 只用于 TOGGLES，必须原样记录用户的选择：由前后列表反推会漏掉已在别处打开的组件。
+ */
+data class KeyChange(
+    val key: CredentialKey,
+    val before: SettingValue?,
+    val after: SettingValue,
+    val match: Match,
+    val turnOn: Set<ComponentId> = emptySet(),
+    val turnOff: Set<ComponentId> = emptySet(),
+)
+
+/** [actual] 是否达到这一项改动后的预期。 */
+fun KeyChange.metBy(actual: SettingValue): Boolean = when (match) {
+    Match.TOGGLES -> {
+        val components = actual.components()
+        components.containsAll(turnOn) && turnOff.none { it in components }
+    }
+    else -> matches(actual, after, match)
+}
 
 /**
  * [changes] 是核对范围，[writes] 才是写入范围；撤销和撤回只处理写过的项。
@@ -49,11 +71,11 @@ data class ChangeRecord(val kind: ChangeKind, val changes: List<KeyChange>, val 
 
     /** 实际要写入的项；已经满足预期的项只核对、不写。 */
     val writes: List<KeyChange>
-        get() = changes.filter { it.before == null || !matches(it.before, it.after, it.match) }
+        get() = changes.filter { it.before == null || !it.metBy(it.before) }
 
     /** 包括只核对、不写入的项。 */
     fun reachedAfter(actual: CredentialSnapshot): Boolean =
-        changes.all { matches(actual[it.key], it.after, it.match) }
+        changes.all { it.metBy(actual[it.key]) }
 
     /** 写入范围内的项都还是操作前的值；有未知的 before 时为 false。 */
     fun stillBefore(actual: CredentialSnapshot): Boolean =
@@ -66,18 +88,31 @@ data class ChangeRecord(val kind: ChangeKind, val changes: List<KeyChange>, val 
      * 一律按 SAME 比较，否则用户之后多启用的组件会被误当作没改过。
      */
     fun settledAt(actual: CredentialSnapshot): ChangeRecord =
-        copy(changes = writes.map { it.copy(after = actual[it.key], match = Match.SAME) })
+        copy(
+            changes = writes.map {
+                it.copy(after = actual[it.key], match = Match.SAME, turnOn = emptySet(), turnOff = emptySet())
+            },
+        )
 }
 
-/** 通行密钥和密码填充至少改一侧，两侧都改即统一为一个应用；同一侧不能既选组件又选「无」。 */
+/**
+ * 通行密钥和密码填充至少改一侧，两侧都改即统一为一个应用；同一侧不能既选组件又选「无」。
+ * [enable] 和 [disable] 只用于管理其他提供方，不能与其他目标混用。
+ */
 data class ChangeTarget(
     val passkey: ComponentId? = null,
     val autofill: ComponentId? = null,
     val clearPrimary: Boolean = false,
     val clearAutofill: Boolean = false,
+    val enable: Set<ComponentId> = emptySet(),
+    val disable: Set<ComponentId> = emptySet(),
 ) {
     init {
-        require(passkey != null || autofill != null || clearPrimary || clearAutofill) { "target is empty" }
+        val sides = passkey != null || autofill != null || clearPrimary || clearAutofill
+        val toggles = enable.isNotEmpty() || disable.isNotEmpty()
+        require(sides || toggles) { "target is empty" }
+        require(!(sides && toggles)) { "enable/disable cannot be mixed with other changes" }
+        require(enable.none { it in disable }) { "enable and disable overlap" }
         require(!(passkey != null && clearPrimary)) { "passkey and clearPrimary are exclusive" }
         require(!(autofill != null && clearAutofill)) { "autofill and clearAutofill are exclusive" }
     }
@@ -89,14 +124,27 @@ operator fun CredentialSnapshot.get(key: CredentialKey): SettingValue = when (ke
     CredentialKey.AUTOFILL -> autofill
 }
 
+/** 不支持 TOGGLES：它需要 [KeyChange] 里的组件，见 [KeyChange.metBy]。 */
 fun matches(actual: SettingValue, expected: SettingValue, match: Match): Boolean = when (match) {
     Match.SAME -> restoredSame(actual, expected)
     Match.INCLUDES -> actual.components().containsAll(expected.components())
     Match.NONE -> actual.isNone()
+    Match.TOGGLES -> error("TOGGLES needs KeyChange.metBy")
 }
 
 /** 已满足的项也进入核对范围，以便发现写入期间被别处改掉的情况。 */
 fun planChange(current: CredentialSnapshot, target: ChangeTarget): ChangeRecord {
+    if (target.enable.isNotEmpty() || target.disable.isNotEmpty()) {
+        val change = KeyChange(
+            CredentialKey.ENABLED,
+            current.enabled,
+            toggledEnabled(current.enabled, target.enable, target.disable),
+            Match.TOGGLES,
+            turnOn = target.enable,
+            turnOff = target.disable,
+        )
+        return ChangeRecord(ChangeKind.PASSKEY, listOf(change))
+    }
     val changes = mutableListOf<KeyChange>()
     target.passkey?.let { passkey ->
         val enabledAfter = if (passkey in current.enabled.components()) {
@@ -126,6 +174,14 @@ fun planChange(current: CredentialSnapshot, target: ChangeTarget): ChangeRecord 
     return ChangeRecord(kind, changes)
 }
 
+// 其余条目保留原写法和顺序，包括无法识别的片段
+private fun toggledEnabled(enabled: SettingValue, enable: Set<ComponentId>, disable: Set<ComponentId>): SettingValue {
+    val kept = enabled.tokens().filter { token -> ComponentId.parse(token)?.let { it !in disable } ?: true }
+    val present = kept.mapNotNull(ComponentId::parse).toSet()
+    val added = enable.filter { it !in present }.map { it.flatten() }
+    return SettingValue.Present((kept + added).joinToString(":"))
+}
+
 /** 只写回 [record] 写过的项，并保留原始写法。 */
 fun planBackTo(current: CredentialSnapshot, record: ChangeRecord, kind: ChangeKind): ChangeRecord {
     require(record.canRevert) { "record has unknown before values" }
@@ -134,6 +190,18 @@ fun planBackTo(current: CredentialSnapshot, record: ChangeRecord, kind: ChangeKi
         record.writes.map { KeyChange(it.key, current[it.key], it.before!!, Match.SAME) },
         record.createdBackup,
     )
+}
+
+/**
+ * 写回 [back] 后，当前首选是否会从启用列表中消失。
+ * 撤销和撤回前都要检查：记录里不一定有首选，而首选可能已在别处换成这次启用的组件。
+ */
+fun dropsPrimary(current: CredentialSnapshot, back: ChangeRecord): Boolean {
+    val enabledBack = back.writes.firstOrNull { it.key == CredentialKey.ENABLED } ?: return false
+    val primaryAfter = back.writes.firstOrNull { it.key == CredentialKey.PRIMARY }?.after ?: current.primary
+    val enabledNow = current.enabled.components()
+    val enabledAfter = enabledBack.after.components()
+    return primaryAfter.components().any { it in enabledNow && it !in enabledAfter }
 }
 
 data class DiffRow(val key: CredentialKey, val current: SettingValue, val target: SettingValue, val changes: Boolean)

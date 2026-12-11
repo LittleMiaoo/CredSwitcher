@@ -26,7 +26,7 @@ import io.github.littlemiaoo.passkeyswitch.core.Conflict
 import io.github.littlemiaoo.passkeyswitch.core.OperationResult
 import io.github.littlemiaoo.passkeyswitch.core.RollbackResult
 import io.github.littlemiaoo.passkeyswitch.core.get
-import io.github.littlemiaoo.passkeyswitch.core.matches
+import io.github.littlemiaoo.passkeyswitch.core.metBy
 
 /** 只报告设置是否已核对，不声称通行密钥或密码填充一定可用。 */
 @Composable
@@ -74,6 +74,15 @@ fun ResultBar(state: MainUiState, names: SettingNames, actions: SwitchActions, m
                 OperationResult.NothingToCheck -> Text(stringResource(R.string.result_nothing_to_check))
                 OperationResult.NothingToUndo -> Text(stringResource(R.string.result_nothing_to_undo))
                 is OperationResult.ChangedElsewhere -> Text(stringResource(R.string.result_changed_elsewhere))
+                is OperationResult.PrimaryWouldBreak -> Text(
+                    stringResource(
+                        if (state.resultAction == UserAction.UNDO) {
+                            R.string.result_undo_breaks_primary
+                        } else {
+                            R.string.result_primary_changed
+                        },
+                    ),
+                )
                 OperationResult.TargetUnavailable -> Text(stringResource(R.string.target_unavailable))
                 OperationResult.NoBackup -> Text(stringResource(R.string.no_backup))
                 // 正常由确认框显示，不会落到这里
@@ -182,7 +191,7 @@ private fun MismatchTable(conflict: Conflict, names: SettingNames) {
         }
         conflict.record.changes.forEach { change ->
             val actual = conflict.actual[change.key]
-            val emphasized = !matches(actual, change.after, change.match)
+            val emphasized = !change.metBy(actual)
             val (wanted, shown) = sideBySideNames(names, change.key, change.after, actual, emphasized)
             Column {
                 Text(keyLabel(change.key), style = MaterialTheme.typography.labelLarge)

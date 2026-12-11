@@ -75,12 +75,15 @@ object StateCodec {
         val backup: BackupDto? = null,
     )
 
+    // turnOn / turnOff 为空时不编码、缺少时按空读取，以兼容没有这两个字段的记录
     @Serializable
     private data class KeyChangeDto(
         val key: String,
         val before: ValueDto? = null,
         val after: ValueDto,
         val match: String,
+        val turnOn: List<String> = emptyList(),
+        val turnOff: List<String> = emptyList(),
     )
 
     @Serializable
@@ -94,7 +97,16 @@ object StateCodec {
     private fun ChangeRecord.toDto() = RecordDto(
         TYPE_CHANGE,
         kind.name.lowercase(),
-        changes.map { KeyChangeDto(it.key.settingName, it.before?.toDto(), it.after.toDto(), it.match.name.lowercase()) },
+        changes.map {
+            KeyChangeDto(
+                it.key.settingName,
+                it.before?.toDto(),
+                it.after.toDto(),
+                it.match.name.lowercase(),
+                it.turnOn.map(ComponentId::flatten),
+                it.turnOff.map(ComponentId::flatten),
+            )
+        },
         createdBackup,
     )
 
@@ -107,6 +119,8 @@ object StateCodec {
                 c.before?.toModel(),
                 c.after.toModel(),
                 Match.valueOf(c.match.uppercase()),
+                c.turnOn.map { ComponentId.parse(it)!! }.toSet(),
+                c.turnOff.map { ComponentId.parse(it)!! }.toSet(),
             )
         },
         createdBackup,

@@ -52,6 +52,19 @@ class StateCodecTest {
         assertEquals(record, StateCodec.decodeRecord(StateCodec.encodeRecord(record)))
     }
 
+    @Test fun togglesRecordRoundTrips() {
+        val record = planChange(snapshot, ChangeTarget(enable = setOf(OP), disable = setOf(BW)))
+        val text = StateCodec.encodeRecord(record)
+        assertEquals(record, StateCodec.decodeRecord(text))
+        assertEquals(record, StateCodec.decodePendingRecord(text))
+    }
+
+    @Test fun recordWithoutTogglesEncodesAsBefore() {
+        val text = StateCodec.encodeRecord(planChange(snapshot, ChangeTarget(clearPrimary = true)))
+        assertFalse(text.contains("turnOn"))
+        assertFalse(text.contains("turnOff"))
+    }
+
     @Test fun v1SwitchPendingBecomesTwoKeyPasskeyRecord() {
         val r = StateCodec.decodePendingRecord(V1_PENDING_SWITCH)!!
         assertEquals(ChangeKind.PASSKEY, r.kind)

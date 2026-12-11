@@ -1519,4 +1519,128 @@ class CredentialSwitcherTest {
         assertEquals(listOf(PRIMARY to base.primary), f.settings.writes)
         assertEquals(base.primary, f.settings[PRIMARY])
     }
+
+    private val xop = base.copy(enabled = Present("${X.flatten()}:${OP.flatten()}"))
+
+    @Test fun togglesWriteOnlyEnabledList() = runTest {
+        val f = fixture(xop)
+        val result = f.switcher.apply(ChangeTarget(enable = setOf(BW), disable = setOf(OP))) as OperationResult.Verified
+        assertEquals(ChangeKind.PASSKEY, result.kind)
+        assertEquals(Present("${X.flatten()}:${BW.flatten()}"), f.settings[ENABLED])
+        assertEquals(listOf(ENABLED), f.settings.writes.map { it.first })
+        assertEquals(xop.primary, f.settings[PRIMARY])
+        assertEquals(xop.autofill, f.settings[AUTOFILL])
+        assertEquals(Backup(xop, 1000L), f.backup)
+        assertNotNull(f.store.load().undo)
+    }
+
+    @Test fun togglesUndoRestoresRawList() = runTest {
+        val f = fixture(xop)
+        assertTrue(f.switcher.apply(ChangeTarget(enable = setOf(BW), disable = setOf(OP))) is OperationResult.Verified)
+        assertEquals(ChangeKind.UNDO, (f.switcher.undo() as OperationResult.Verified).kind)
+        assertEquals(xop.enabled, f.settings[ENABLED])
+    }
+
+    @Test fun togglesAlreadySatisfiedIsNoChange() = runTest {
+        val f = fixture(xop)
+        assertTrue(f.switcher.apply(ChangeTarget(enable = setOf(OP))) is OperationResult.NoChange)
+        assertTrue(f.settings.writes.isEmpty())
+        assertNull(f.pendingCheck)
+        assertNull(f.backup)
+    }
+
+    @Test fun togglesRefuseToDisableCurrentPrimary() = runTest {
+        val f = fixture(xop)
+        f.settings.stored[PRIMARY] = Present(OP.flatten())
+        assertTrue(f.switcher.apply(ChangeTarget(disable = setOf(OP))) is OperationResult.PrimaryWouldBreak)
+        assertTrue(f.settings.writes.isEmpty())
+        assertNull(f.backup)
+        assertNull(f.pendingCheck)
+    }
+
+    // 启用列表已含 OP，但写了一半的统一还在，不能当作已是目标值
+    @Test fun togglesSettlePendingFirst() = runTest {
+        val f = fixture(xop)
+        f.settings.beforeWrite = { if (it == AUTOFILL) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(OP, BW_AF)) }
+        assertTrue(OP in f.settings[ENABLED].components())
+        val writes = f.settings.writes.size
+        val result = f.reopened().apply(ChangeTarget(enable = setOf(OP))) as OperationResult.Mismatch
+        assertTrue(result.blockedNewChange)
+        assertEquals(writes, f.settings.writes.size)
+    }
+
+    @Test fun togglesReaddedComponentIsMismatch() = runTest {
+        val f = fixture(xop)
+        // 模拟系统把关掉的 OP 又加回来
+        f.settings.readOverride = { key, value ->
+            if (key == ENABLED && f.settings.writes.isNotEmpty()) Present("${(value as Present).raw}:${OP.flatten()}") else value
+        }
+        val result = f.switcher.apply(ChangeTarget(disable = setOf(OP))) as OperationResult.Mismatch
+        assertFalse(result.blockedNewChange)
+        assertNotNull(f.pendingCheck)
+    }
+
+    @Test fun togglesSystemAddedComponentIsVerified() = runTest {
+        val f = fixture(xop)
+        // 系统另外加的组件不算失败
+        f.settings.readOverride = { key, value ->
+            if (key == ENABLED && f.settings.writes.isNotEmpty()) Present("${(value as Present).raw}:extra.pkg/.S") else value
+        }
+        assertTrue(f.switcher.apply(ChangeTarget(disable = setOf(OP))) is OperationResult.Verified)
+    }
+
+    @Test fun togglesKilledBeforeReadbackCanBeRecheckedAndUndone() = runTest {
+        val f = fixture(xop)
+        f.settings.beforeRead = { if (f.settings.writes.size == 1) throw Killed() }
+        interrupted { f.switcher.apply(ChangeTarget(enable = setOf(BW), disable = setOf(OP))) }
+        val again = f.reopened()
+        assertEquals(ChangeKind.PASSKEY, (again.recheck() as OperationResult.Verified).kind)
+        assertNotNull(f.store.load().undo)
+        assertEquals(ChangeKind.UNDO, (again.undo() as OperationResult.Verified).kind)
+        assertEquals(xop.enabled, f.settings[ENABLED])
+    }
+
+    @Test fun undoRefusesWhenItWouldDisableCurrentPrimary() = runTest {
+        val f = fixture(base)
+        assertTrue(f.switcher.apply(ChangeTarget(enable = setOf(BW))) is OperationResult.Verified)
+        f.settings.stored[PRIMARY] = Present(BW.flatten())
+        val writes = f.settings.writes.size
+        assertTrue(f.switcher.undo() is OperationResult.PrimaryWouldBreak)
+        assertEquals(writes, f.settings.writes.size)
+        assertNull(f.store.load().undo)
+        assertTrue(BW in f.settings[ENABLED].components())
+    }
+
+    @Test fun revertRefusesWhenItWouldDisableCurrentPrimary() = runTest {
+        val f = fixture(base.copy(enabled = Present("${X.flatten()}:${BW.flatten()}")))
+        // 用来确认撤回被拦下时，更早的撤销记录不作废
+        assertTrue(f.switcher.apply(ChangeTarget(autofill = BW_AF)) is OperationResult.Verified)
+        // 模拟系统把关掉的 BW 又加回来
+        f.settings.readOverride = { key, value ->
+            if (key == ENABLED && BW !in value.components()) Present("${(value as Present).raw}:${BW.flatten()}") else value
+        }
+        assertTrue(f.switcher.apply(ChangeTarget(enable = setOf(OP), disable = setOf(BW))) is OperationResult.Mismatch)
+        f.settings.readOverride = null
+        f.settings.stored[PRIMARY] = Present(OP.flatten())
+        val shown = f.settings.snapshot()
+        val writes = f.settings.writes.size
+        val stored = f.store.load()
+        assertNotNull(stored.pending)
+        assertNotNull(stored.undo)
+        assertTrue(f.switcher.revertPending(shown) is OperationResult.PrimaryWouldBreak)
+        assertEquals(writes, f.settings.writes.size)
+        assertEquals(stored, f.store.load())
+    }
+
+    // 重新选择 OP 只是把它加回启用列表，撤销会让首选失效
+    @Test fun undoOfPrimaryRepairIsRefused() = runTest {
+        val f = fixture(CredentialSnapshot(Present(X.flatten()), Present(OP.flatten()), base.autofill))
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
+        assertTrue(OP in f.settings[ENABLED].components())
+        val writes = f.settings.writes.size
+        assertTrue(f.switcher.undo() is OperationResult.PrimaryWouldBreak)
+        assertEquals(writes, f.settings.writes.size)
+        assertNull(f.store.load().undo)
+    }
 }

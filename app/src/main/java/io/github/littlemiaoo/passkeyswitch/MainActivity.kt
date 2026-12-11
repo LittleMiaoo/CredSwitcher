@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
                 val copied = stringResource(R.string.diagnostics_copied)
                 val refreshFailed = stringResource(R.string.notice_refresh_failed)
                 val connectFirst = stringResource(R.string.notice_connect_first)
+                val revertBreaksPrimary = stringResource(R.string.notice_revert_breaks_primary)
                 val goConnect = stringResource(R.string.action_go_connect)
                 // 挂起之后不能再读 state，提示可能已经换了
                 val notice = state.notice
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
                     // showSnackbar 挂起到提示消失；消失后再清掉，同一条提示才能再次出现
                     when (notice) {
                         Notice.REFRESH_FAILED -> snackbar.showSnackbar(refreshFailed)
+                        Notice.REVERT_BREAKS_PRIMARY -> snackbar.showSnackbar(revertBreaksPrimary)
                         Notice.CONNECT_FIRST -> {
                             // 带按钮的提示默认一直显示，会挡住之后的提示，所以限时
                             val result = snackbar.showSnackbar(
@@ -191,6 +193,7 @@ class MainActivity : ComponentActivity() {
                             actions = SwitchActions(
                                 onPasskeyChosen = viewModel::onPasskeyChosen,
                                 onPasskeyNoneChosen = viewModel::onPasskeyNoneChosen,
+                                onOtherProvidersSaved = viewModel::onOtherProvidersSaved,
                                 onAutofillChosen = viewModel::onAutofillChosen,
                                 onAutofillNoneChosen = viewModel::onAutofillNoneChosen,
                                 onUnifyChosen = viewModel::onUnifyChosen,

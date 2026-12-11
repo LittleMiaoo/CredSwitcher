@@ -46,6 +46,9 @@ sealed interface OperationResult {
     /** 涉及的项已在别处被改动：没有写入，撤销记录已清除。 */
     data class ChangedElsewhere(val snapshot: CredentialSnapshot) : OperationResult
 
+    /** 写入会让当前首选失效，没有写入；撤销时撤销记录已清除，保存或撤回时本机记录不变。 */
+    data class PrimaryWouldBreak(val snapshot: CredentialSnapshot) : OperationResult
+
     /** 目标组件已被卸载或停用，没有写入。 */
     data object TargetUnavailable : OperationResult
 
@@ -69,10 +72,14 @@ class CredentialSwitcher(
     /** 失败时重连一次再读，仍失败则抛出异常。 */
     suspend fun readCurrent(): CredentialSnapshot = readWithRetry("读取")
 
+    /** 要停用的组件若已成为首选，返回 [OperationResult.PrimaryWouldBreak]，不写入。 */
     suspend fun apply(target: ChangeTarget): OperationResult {
         log.record("开始改动：${target.describe()}")
         val current = readOrFail() ?: return finish(lastReadFailure())
         settle(current)?.let { return finish(it) }
+        if (target.disable.any { it in current.primary.components() }) {
+            return finish(OperationResult.PrimaryWouldBreak(current))
+        }
         val record = planChange(current, target)
         if (record.writes.isEmpty()) return finish(OperationResult.NoChange(current))
         return finish(writeAndVerify(record, current))
@@ -108,6 +115,10 @@ class CredentialSwitcher(
             return finish(OperationResult.ChangedElsewhere(current))
         }
         val record = planBackTo(current, undo, ChangeKind.UNDO)
+        if (dropsPrimary(current, record)) {
+            commitOrLog(state.copy(undo = null), "清除撤销记录")
+            return finish(OperationResult.PrimaryWouldBreak(current))
+        }
         if (record.writes.isEmpty()) {
             commitOrLog(state.copy(undo = null), "清除撤销记录")
             return finish(OperationResult.Verified(ChangeKind.UNDO, current))
@@ -167,6 +178,8 @@ class CredentialSwitcher(
         } else {
             planBackTo(current, pending, ChangeKind.REVERT).copy(createdBackup = pending.dropsBackupIfNothingChanged)
         }
+        // 撤回还没开始，记录和更早的撤销记录都保留
+        if (dropsPrimary(current, record)) return finish(OperationResult.PrimaryWouldBreak(current))
         val dropUndo = pending.supersedesUndo
         if (record.writes.isEmpty()) {
             val state = store.load()
@@ -401,6 +414,7 @@ class CredentialSwitcher(
                 OperationResult.NothingToCheck -> "没有待核对的操作"
                 OperationResult.NothingToUndo -> "没有可撤销的改动"
                 is OperationResult.ChangedElsewhere -> "涉及的项已在别处被改动，未撤销"
+                is OperationResult.PrimaryWouldBreak -> "会让当前首选失效（或要关掉的已是首选），没有写入"
                 OperationResult.TargetUnavailable -> "目标提供方不可用"
                 is OperationResult.ConfirmRestore ->
                     "等待确认恢复（${result.preview.rows.count { it.changes }} 项不同）" +
@@ -418,12 +432,17 @@ class CredentialSwitcher(
         is RollbackResult.NotConfirmed -> if (actual == null) "读不回，未确认" else "读回不一致（${actual.describe()}）"
     }
 
-    private fun ChangeTarget.describe(): String = listOfNotNull(
-        passkey?.let { "通行密钥 ${it.flatten()}" },
-        "通行密钥 无（取消首选）".takeIf { clearPrimary },
-        autofill?.let { "密码填充 ${it.flatten()}" },
-        "密码填充 无".takeIf { clearAutofill },
-    ).joinToString("，")
+    private fun ChangeTarget.describe(): String = if (enable.isNotEmpty() || disable.isNotEmpty()) {
+        fun Set<ComponentId>.flatList() = if (isEmpty()) "无" else joinToString("、") { it.flatten() }
+        "管理其他提供方：打开 ${enable.flatList()}；关掉 ${disable.flatList()}"
+    } else {
+        listOfNotNull(
+            passkey?.let { "通行密钥 ${it.flatten()}" },
+            "通行密钥 无（取消首选）".takeIf { clearPrimary },
+            autofill?.let { "密码填充 ${it.flatten()}" },
+            "密码填充 无".takeIf { clearAutofill },
+        ).joinToString("，")
+    }
 
     private fun Exception.summary(): String = "${javaClass.simpleName}: ${message.orEmpty()}"
 

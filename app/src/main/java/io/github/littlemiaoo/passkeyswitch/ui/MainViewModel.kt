@@ -52,6 +52,9 @@ enum class Notice {
 
     // 仅用于不一致、等用户选择时
     CONNECT_FIRST,
+
+    // 恢复到操作之前会让当前首选失效，没有写入；差异表和两个选择仍然有效
+    REVERT_BREAKS_PRIMARY,
 }
 
 data class MainUiState(
@@ -244,6 +247,12 @@ class MainViewModel(
 
     /** 删除密码填充设置项。 */
     fun onAutofillNoneChosen() = perform(Request(UserAction.AUTOFILL, ChangeTarget(clearAutofill = true)))
+
+    /** 两组都为空时不做任何事。 */
+    fun onOtherProvidersSaved(enable: Set<ComponentId>, disable: Set<ComponentId>) {
+        if (enable.isEmpty() && disable.isEmpty()) return
+        perform(Request(UserAction.PASSKEY, ChangeTarget(enable = enable, disable = disable)))
+    }
 
     /** 两项作为一次改动，一起核对、一起撤销。 */
     fun onUnifyChosen(passkey: ComponentId, autofill: ComponentId) =
@@ -466,7 +475,7 @@ class MainViewModel(
         val missing = listOfNotNull(
             target.passkey?.takeIf { wanted -> providers.providers().none { it.component == wanted } },
             target.autofill?.takeIf { wanted -> providers.autofillServices().none { it.component == wanted } },
-        )
+        ) + target.enable.filter { wanted -> providers.providers().none { it.component == wanted } }
         if (missing.isNotEmpty()) {
             log.record("目标 ${missing.joinToString("、") { it.flatten() }} 已不在列表里，未写入")
             return OperationResult.TargetUnavailable
@@ -479,6 +488,7 @@ class MainViewModel(
         is OperationResult.NoChange -> snapshot
         is OperationResult.ChangedElsewhere -> snapshot
         is OperationResult.Mismatch -> conflict.actual
+        is OperationResult.PrimaryWouldBreak -> snapshot
         // 确认框和卡片要显示同一份值
         is OperationResult.ConfirmRestore -> preview.current
         else -> null
@@ -500,9 +510,10 @@ class MainViewModel(
         update { state ->
             // 差异表要跟着新读到的值更新：「恢复到这次操作之前」对照的就是这份值
             val mismatch = state.result as? OperationResult.Mismatch
-            // 撤回但没连上时什么都没做，不一致的结论和两个选择仍然有效
+            // 撤回没有开始时，不一致的结论和两个选择仍然有效
             val awaitingChoice = (request.action == UserAction.READ ||
-                (request.action == UserAction.REVERT && result == OperationResult.NotConnected)) &&
+                (request.action == UserAction.REVERT &&
+                    (result == OperationResult.NotConnected || result is OperationResult.PrimaryWouldBreak))) &&
                 persisted.pending != null && mismatch != null
             val kept = if (awaitingChoice && snapshot != null) {
                 mismatch.copy(conflict = mismatch.conflict.copy(actual = snapshot))
@@ -523,6 +534,7 @@ class MainViewModel(
                         auto -> state.notice
                         result is OperationResult.Failed -> Notice.REFRESH_FAILED
                         result == OperationResult.NotConnected -> Notice.CONNECT_FIRST
+                        result is OperationResult.PrimaryWouldBreak -> Notice.REVERT_BREAKS_PRIMARY
                         else -> state.notice
                     },
                 )

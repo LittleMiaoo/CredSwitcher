@@ -36,6 +36,7 @@
     <string name="action_go_connect">去连接</string>
     <string name="notice_refresh_failed">刷新失败，下面仍是上次读到的值。</string>
     <string name="notice_connect_first">请先连接</string>
+    <string name="notice_revert_breaks_primary">恢复会让当前首选失效，没有写入</string>
     <string name="current_unknown">尚未读取</string>
     <string name="read_current">查看当前设置</string>
     <string name="action_refresh">刷新</string>
@@ -56,6 +57,7 @@
     <!-- 切换页操作行：标题和说明 -->
     <string name="entry_change_passkey">更换通行密钥提供方</string>
     <string name="entry_change_autofill">更换密码填充服务</string>
+    <string name="entry_manage_others">管理其他提供方</string>
     <string name="entry_unify">统一为一个应用</string>
     <string name="entry_unify_desc">通行密钥和密码填充用同一个 App</string>
     <string name="entry_undo">撤销上一次改动</string>
@@ -82,6 +84,13 @@
     <string name="unify_will_write">确认后将写入：</string>
     <string name="action_confirm">确认</string>
     <string name="action_back">返回</string>
+    <!-- 管理其他提供方面板 -->
+    <string name="others_primary_note">首选 %1$s 始终启用，要更换请用「更换通行密钥提供方」</string>
+    <string name="others_no_primary">当前没有首选</string>
+    <string name="others_limit">最多同时启用 %1$d 个其他提供方</string>
+    <string name="others_unlisted">另有 %1$d 项不在列表里，保存时保持不变</string>
+    <string name="others_empty">除首选外没有其他已安装的提供方</string>
+    <string name="action_save">保存</string>
 
     <!-- 恢复确认框；项名也用于不一致时的表格 -->
     <string name="key_enabled">通行密钥已启用列表</string>
@@ -116,6 +125,8 @@
     <string name="result_already_restored">已经是使用本 App 之前的设置</string>
     <string name="result_nothing_to_undo">没有可以撤销的改动</string>
     <string name="result_changed_elsewhere">设置已在别处被改动，未撤销</string>
+    <string name="result_primary_changed">首选已在别处更改，请重新打开面板选择</string>
+    <string name="result_undo_breaks_primary">撤销会让当前首选失效，未撤销</string>
     <string name="rollback_succeeded">已撤回本次修改</string>
     <string name="rollback_failed">撤回也失败了：%s</string>
     <string name="rollback_unreadable">已尝试撤回，但没能读回确认是否生效。请重新连接后点「重新核对」。</string>

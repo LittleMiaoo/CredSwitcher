@@ -208,4 +208,105 @@ class ChangeRulesTest {
         assertFalse(settled.reachedAfter(CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}:${BW.flatten()}"), Unset, Unset)))
         assertTrue(settled.reachedAfter(CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}"), Unset, Unset)))
     }
+
+    @Test fun togglesPlanKeepsOtherTokensAndAppendsEnabled() {
+        val current = CredentialSnapshot(Present("com.xiaomi.passkey/.ProviderService:garbage:${OP.flatten()}"), Present(X.flatten()), Unset)
+        val record = planChange(current, ChangeTarget(enable = setOf(BW), disable = setOf(OP)))
+        assertEquals(ChangeKind.PASSKEY, record.kind)
+        assertEquals(
+            listOf(
+                KeyChange(
+                    ENABLED,
+                    current.enabled,
+                    Present("com.xiaomi.passkey/.ProviderService:garbage:${BW.flatten()}"),
+                    Match.TOGGLES,
+                    turnOn = setOf(BW),
+                    turnOff = setOf(OP),
+                ),
+            ),
+            record.changes,
+        )
+    }
+
+    @Test fun togglesRemoveEveryFormOfDisabledComponent() {
+        val current = base.copy(enabled = Present("com.onepassword.android/.CredentialService:${X.flatten()}:${OP.flatten()}"))
+        val record = planChange(current, ChangeTarget(disable = setOf(OP)))
+        assertEquals(Present(X.flatten()), record.changes.single().after)
+    }
+
+    @Test fun togglesFromUnsetAndToEmpty() {
+        assertEquals(
+            Present(OP.flatten()),
+            planChange(base.copy(enabled = Unset), ChangeTarget(enable = setOf(OP))).changes.single().after,
+        )
+        assertEquals(
+            Present(""),
+            planChange(base.copy(enabled = Present(OP.flatten())), ChangeTarget(disable = setOf(OP))).changes.single().after,
+        )
+    }
+
+    @Test fun togglesKeepPrimaryEntryVerbatim() {
+        val current = CredentialSnapshot(
+            Present("com.xiaomi.passkey/.ProviderService:${OP.flatten()}"),
+            Present("com.xiaomi.passkey/.ProviderService"),
+            Unset,
+        )
+        val record = planChange(current, ChangeTarget(disable = setOf(OP)))
+        assertEquals(Present("com.xiaomi.passkey/.ProviderService"), record.changes.single().after)
+    }
+
+    @Test fun togglesAlreadySatisfiedWritesNothing() {
+        val current = base.copy(enabled = Present("${X.flatten()}:${OP.flatten()}"))
+        assertTrue(planChange(current, ChangeTarget(enable = setOf(OP), disable = setOf(BW))).writes.isEmpty())
+    }
+
+    @Test fun togglesMatchChecksOnlyToggledComponents() {
+        val x = X.flatten()
+        val op = OP.flatten()
+        val bw = BW.flatten()
+        val change = KeyChange(ENABLED, Present("$x:$op"), Present("$x:$bw"), Match.TOGGLES, turnOn = setOf(BW), turnOff = setOf(OP))
+        assertTrue(change.metBy(Present("$bw:$x:extra.pkg/.S")))
+        assertTrue(change.metBy(Present("com.x8bit.bitwarden/.CredentialProviderService:$x")))
+        assertFalse(change.metBy(Present(x)))
+        assertFalse(change.metBy(Present("$x:$bw:$op")))
+        assertThrows(IllegalStateException::class.java) { matches(Present(x), Present(x), Match.TOGGLES) }
+    }
+
+    // 核对以记录里存的两组组件为准，不由前后列表反推
+    @Test fun togglesCheckUsesStoredIntent() {
+        val current = base.copy(enabled = Present("${X.flatten()}:${BW.flatten()}:${OP.flatten()}"))
+        val record = planChange(current, ChangeTarget(enable = setOf(BW), disable = setOf(OP)))
+        assertEquals(setOf(BW), record.changes.single { it.key == ENABLED }.turnOn)
+        assertFalse(record.reachedAfter(CredentialSnapshot(Present(X.flatten()), Present(X.flatten()), autofill)))
+    }
+
+    @Test fun targetRejectsTogglesMixedWithOtherSides() {
+        assertThrows(IllegalArgumentException::class.java) { ChangeTarget(passkey = OP, enable = setOf(BW)) }
+        assertThrows(IllegalArgumentException::class.java) { ChangeTarget(clearPrimary = true, disable = setOf(BW)) }
+        assertThrows(IllegalArgumentException::class.java) { ChangeTarget(enable = setOf(BW), disable = setOf(BW)) }
+    }
+
+    @Test fun settledTogglesRecordIsStrict() {
+        val current = base.copy(enabled = Present("${X.flatten()}:${OP.flatten()}"))
+        val record = planChange(current, ChangeTarget(enable = setOf(BW), disable = setOf(OP)))
+        val actual = current.copy(enabled = Present("${BW.flatten()}:${X.flatten()}"))
+        val settled = record.settledAt(actual).changes.single()
+        assertEquals(Match.SAME, settled.match)
+        assertEquals(actual.enabled, settled.after)
+        assertTrue(settled.turnOn.isEmpty())
+        assertTrue(settled.turnOff.isEmpty())
+    }
+
+    @Test fun dropsPrimaryOnlyWhenPrimaryLosesEnablement() {
+        val current = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}"), Present(OP.flatten()), autofill)
+        fun back(vararg changes: KeyChange) = ChangeRecord(ChangeKind.UNDO, changes.toList())
+        val enabledBack = KeyChange(ENABLED, current.enabled, Present(X.flatten()), Match.SAME)
+        val primaryBack = KeyChange(PRIMARY, current.primary, Present(X.flatten()), Match.SAME)
+        assertTrue(dropsPrimary(current, back(enabledBack)))
+        assertFalse(dropsPrimary(current, back(enabledBack, primaryBack)))
+        assertFalse(dropsPrimary(current.copy(primary = Present("")), back(enabledBack)))
+        // OP 本来就不在启用列表里，写回不会让它失效
+        assertFalse(dropsPrimary(current.copy(enabled = Present(X.flatten())), back(enabledBack)))
+        assertFalse(dropsPrimary(current, back(primaryBack)))
+    }
 }

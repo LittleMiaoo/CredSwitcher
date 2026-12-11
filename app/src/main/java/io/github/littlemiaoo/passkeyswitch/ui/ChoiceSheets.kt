@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -21,10 +22,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +51,7 @@ import io.github.littlemiaoo.passkeyswitch.core.UnifyCandidate
 import io.github.littlemiaoo.passkeyswitch.core.components
 import kotlinx.coroutines.launch
 
-enum class SwitchSheet { PASSKEY, AUTOFILL, UNIFY }
+enum class SwitchSheet { PASSKEY, AUTOFILL, UNIFY, OTHERS }
 
 /** 面板打开期间变得不可操作时只禁用选项，不自动关闭。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +84,9 @@ fun ChoiceSheet(sheet: SwitchSheet, state: MainUiState, actions: SwitchActions, 
                 SwitchSheet.UNIFY -> UnifySheet(state, enabled) { passkey, autofill ->
                     closeAfter { actions.onUnifyChosen(passkey, autofill) }
                 }
+                SwitchSheet.OTHERS -> OthersSheet(state, enabled, onCancel = { closeAfter {} }, onNoBaseline = onClose) { toggles ->
+                    closeAfter { actions.onOtherProvidersSaved(toggles.enable, toggles.disable) }
+                }
             }
         }
     }
@@ -103,7 +109,7 @@ private fun PasskeySheet(state: MainUiState, enabled: Boolean, onNone: () -> Uni
                 packageName = entry.component.packageName,
                 title = entry.displayName,
                 subtitle = entry.component.packageName,
-                selected = state.current?.primary?.isExactly(entry.component) == true,
+                selected = state.current?.primary?.let { entry.component in it.components() } == true,
                 enabled = enabled,
                 onClick = { onChosen(entry) },
             ) {
@@ -238,6 +244,96 @@ private fun UnifyConfirm(
     }
 }
 
+// 打开时记下基线，草稿只和它比较；草稿不跨旋转保留，下次按系统当前值重新开始
+@Composable
+private fun OthersSheet(
+    state: MainUiState,
+    enabled: Boolean,
+    onCancel: () -> Unit,
+    onNoBaseline: () -> Unit,
+    onSave: (ProviderToggles) -> Unit,
+) {
+    val baseline = remember { state.current }
+    if (baseline == null) {
+        // 基线为 null 只出现在进程被回收后恢复面板时；直接关闭，不走收起动画，否则会被弹出动画打断，留下空面板
+        LaunchedEffect(Unit) { onNoBaseline() }
+        return
+    }
+    val names = rememberSettingNames(state)
+    val rows = otherProviderRows(state.providers, baseline.primary)
+    // 只按打开时的行计算一次
+    val initial = remember { enabledAmong(rows, baseline.enabled) }
+    var draft by remember { mutableStateOf(initial) }
+    SheetTitle(stringResource(R.string.entry_manage_others))
+    SheetNote(
+        if (isNone(baseline.primary)) {
+            stringResource(R.string.others_no_primary)
+        } else {
+            stringResource(R.string.others_primary_note, names.primary(baseline.primary))
+        },
+    )
+    if (rows.isEmpty()) SheetNote(stringResource(R.string.others_empty))
+    val canOpenMore = canTurnOn(rows, draft)
+    rows.forEach { entry ->
+        val on = entry.component in draft
+        ToggleItem(entry, checked = on, enabled = enabled && (on || canOpenMore)) { checked ->
+            draft = if (checked) draft + entry.component else draft - entry.component
+        }
+    }
+    if (!canOpenMore) SheetNote(stringResource(R.string.others_limit, MAX_OTHER_PROVIDERS))
+    val unlisted = unlistedCount(baseline, rows)
+    if (unlisted > 0) SheetNote(stringResource(R.string.others_unlisted, unlisted))
+    val toggles = togglesOf(rows, initial, draft)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+    ) {
+        TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
+        Button(onClick = { toggles?.let(onSave) }, enabled = enabled && toggles != null) {
+            Text(stringResource(R.string.action_save))
+        }
+    }
+}
+
+@Composable
+private fun ToggleItem(entry: ProviderEntry, checked: Boolean, enabled: Boolean, onToggle: (Boolean) -> Unit) {
+    val dim = Modifier.alpha(if (enabled) 1f else DISABLED_ALPHA)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onToggle)
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        AppIcon(entry.component.packageName, dim)
+        Column(
+            Modifier
+                .weight(1f)
+                .then(dim),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(entry.displayName, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                entry.component.packageName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(2.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PasskeyTag(entry.passkey)
+                if (entry.isSystem) Tag(stringResource(R.string.provider_system_tag))
+            }
+        }
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
 @Composable
 private fun ComponentChoice(
     title: String,
@@ -298,6 +394,16 @@ private fun SheetTitle(text: String) {
         text,
         modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
         style = MaterialTheme.typography.titleLarge,
+    )
+}
+
+@Composable
+private fun SheetNote(text: String) {
+    Text(
+        text,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
@@ -367,5 +473,10 @@ internal fun Tag(text: String, container: Color = MaterialTheme.colorScheme.surf
 
 private fun SettingValue.isExactly(component: ComponentId): Boolean = components() == setOf(component)
 
-private fun UnifyCandidate.isCurrent(current: CredentialSnapshot): Boolean =
-    providers.any { current.primary.isExactly(it.component) } && autofill.any { current.autofill.isExactly(it.component) }
+/** 首选可能包含同一应用的多个组件，全部属于该候选才算。 */
+internal fun UnifyCandidate.isCurrent(current: CredentialSnapshot): Boolean {
+    val primary = current.primary.components()
+    val ownComponents = providers.map { it.component }.toSet()
+    return primary.isNotEmpty() && ownComponents.containsAll(primary) &&
+        autofill.any { current.autofill.isExactly(it.component) }
+}

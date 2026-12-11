@@ -12,6 +12,7 @@ import io.github.littlemiaoo.passkeyswitch.core.SettingValue
 import io.github.littlemiaoo.passkeyswitch.core.UnifyCandidate
 import io.github.littlemiaoo.passkeyswitch.core.components
 import io.github.littlemiaoo.passkeyswitch.core.isNone
+import io.github.littlemiaoo.passkeyswitch.core.tokens
 
 /** 不一致、等用户选择期间，其他改动都不可用。 */
 fun changesLocked(state: MainUiState): Boolean = state.hasPending && state.result is OperationResult.Mismatch
@@ -65,10 +66,68 @@ fun otherEnabledCount(current: CredentialSnapshot, providers: List<ProviderEntry
     return (current.enabled.components() - current.primary.components()).count { it in installed }
 }
 
-/** 「无」、占位值、未安装的组件都返回 null。 */
+/** 系统设置可能把同一应用的多个组件一起写成首选，所以要支持多项。 */
+fun primaryNameOf(entries: List<ProviderEntry>, value: SettingValue): String? {
+    val tokens = value.tokens()
+    if (tokens.isEmpty()) return displayNameOf(entries, value)
+    return tokens.mapNotNull { displayNameOf(entries, SettingValue.Present(it)) }
+        .distinct()
+        .joinToString("、")
+        .ifEmpty { null }
+}
+
+/** 没有组件或属于多个包时返回 null；不要求已安装。 */
+fun primaryPackageOf(value: SettingValue): String? =
+    value.components().map { it.packageName }.distinct().singleOrNull()
+
+/** 「无」、占位值、有未安装的组件或属于多个包时返回 null。 */
 fun packageLineOf(entries: List<ProviderEntry>, value: SettingValue): String? {
-    val component = value.components().singleOrNull() ?: return null
-    return component.packageName.takeIf { entries.any { it.component == component } }
+    val components = value.components()
+    if (components.isEmpty()) return null
+    val installed = entries.map { it.component }.toSet()
+    if (!installed.containsAll(components)) return null
+    return components.map { it.packageName }.distinct().singleOrNull()
+}
+
+/** 与系统设置的上限一致，不含首选，按组件计数；只在面板里检查。 */
+const val MAX_OTHER_PROVIDERS = 4
+
+fun otherProviderRows(providers: List<ProviderEntry>, primary: SettingValue): List<ProviderEntry> {
+    val primaryComponents = primary.components()
+    return providers.filter { it.component !in primaryComponents }
+}
+
+fun enabledAmong(rows: List<ProviderEntry>, enabled: SettingValue): Set<ComponentId> {
+    val on = enabled.components()
+    return rows.map { it.component }.filter { it in on }.toSet()
+}
+
+/** 只限制打开，已打开的总能关闭。 */
+fun canTurnOn(draft: Set<ComponentId>): Boolean = draft.size < MAX_OTHER_PROVIDERS
+
+/** 面板打开期间已安装列表可能刷新，已不在 [rows] 里的草稿项不计入上限。 */
+fun canTurnOn(rows: List<ProviderEntry>, draft: Set<ComponentId>): Boolean {
+    val rowComponents = rows.map { it.component }.toSet()
+    return canTurnOn(draft.filter { it in rowComponents }.toSet())
+}
+
+/** 不含首选；保存时这些条目原样保留。 */
+fun unlistedCount(current: CredentialSnapshot, rows: List<ProviderEntry>): Int {
+    val listed = rows.map { it.component }.toSet() + current.primary.components()
+    val tokens = current.enabled.tokens()
+    val components = tokens.mapNotNull(ComponentId::parse).toSet() - listed
+    val unparsed = tokens.filter { ComponentId.parse(it) == null }.toSet()
+    return components.size + unparsed.size
+}
+
+data class ProviderToggles(val enable: Set<ComponentId>, val disable: Set<ComponentId>)
+
+/** 没有变化时返回 null。 */
+fun togglesOf(rows: List<ProviderEntry>, initial: Set<ComponentId>, draft: Set<ComponentId>): ProviderToggles? {
+    val order = rows.map { it.component }
+    val enable = order.filter { it in draft && it !in initial }.toSet()
+    val disable = order.filter { it in initial && it !in draft }.toSet()
+    return if (enable.isEmpty() && disable.isEmpty()) null else ProviderToggles(enable, disable)
 }
 
 /** 只核对、没写过的项不在范围内；没完成的撤回记录例外，整条都在范围内。 */

@@ -20,6 +20,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +59,8 @@ class SwitchActions(
     val onPasskeyChosen: (ComponentId) -> Unit,
     // 只取消首选，不动已启用列表
     val onPasskeyNoneChosen: () -> Unit,
+    /** [enable] 启用、[disable] 停用的组件，至少一组非空。 */
+    val onOtherProvidersSaved: (enable: Set<ComponentId>, disable: Set<ComponentId>) -> Unit,
     val onAutofillChosen: (ComponentId) -> Unit,
     // 删除密码填充设置项
     val onAutofillNoneChosen: () -> Unit,
@@ -106,7 +109,13 @@ fun SwitchPage(state: MainUiState, actions: SwitchActions, modifier: Modifier = 
             if (current == null) {
                 StatusCard(state, actions)
             } else {
-                PasskeySection(state, current, names, onOpen = { sheet = SwitchSheet.PASSKEY })
+                PasskeySection(
+                    state,
+                    current,
+                    names,
+                    onOpen = { sheet = SwitchSheet.PASSKEY },
+                    onManageOthers = { sheet = SwitchSheet.OTHERS },
+                )
                 AutofillSection(state, current, names, onOpen = { sheet = SwitchSheet.AUTOFILL })
             }
             MoreGroup(state, actions, onUnify = { sheet = SwitchSheet.UNIFY })
@@ -181,19 +190,28 @@ private fun NotReadYet(state: MainUiState, actions: SwitchActions) {
 }
 
 @Composable
-private fun PasskeySection(state: MainUiState, current: CredentialSnapshot, names: SettingNames, onOpen: () -> Unit) {
+private fun PasskeySection(
+    state: MainUiState,
+    current: CredentialSnapshot,
+    names: SettingNames,
+    onOpen: () -> Unit,
+    onManageOthers: () -> Unit,
+) {
     val component = current.primary.components().singleOrNull()
+    val iconPackage = primaryPackageOf(current.primary)
     val other = otherEnabledCount(current, state.providers)
     Section(
         title = stringResource(R.string.label_passkey),
         subtitle = sectionSubtitle(state.providers.size, other),
-        icon = { if (component != null) AppIcon(component.packageName) else IconBlock(R.drawable.ic_key) },
+        icon = { if (iconPackage != null) AppIcon(iconPackage) else IconBlock(R.drawable.ic_key) },
         name = names.primary(current.primary),
         packageLine = packageLineOf(state.providers, current.primary),
         tag = component?.let { c -> state.providers.firstOrNull { it.component == c }?.passkey ?: PasskeySupport.UNKNOWN },
         buttonText = stringResource(R.string.entry_change_passkey),
         enabled = canPick(state),
         onClick = onOpen,
+        secondaryText = stringResource(R.string.entry_manage_others),
+        onSecondary = onManageOthers,
     )
 }
 
@@ -239,6 +257,8 @@ private fun Section(
     buttonText: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    secondaryText: String? = null,
+    onSecondary: (() -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
@@ -275,6 +295,11 @@ private fun Section(
                 }
                 FilledTonalButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                     Text(buttonText)
+                }
+                if (secondaryText != null && onSecondary != null) {
+                    OutlinedButton(onClick = onSecondary, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                        Text(secondaryText)
+                    }
                 }
             }
         }
@@ -389,7 +414,7 @@ class SettingNames(
     private val follow: String,
     private val credmanAutofill: ComponentId?,
 ) {
-    fun primary(value: SettingValue): String = displayNameOf(providers, value) ?: none
+    fun primary(value: SettingValue): String = primaryNameOf(providers, value) ?: none
 
     fun autofill(value: SettingValue): String =
         if (followsPasskeyProvider(value, credmanAutofill)) {
