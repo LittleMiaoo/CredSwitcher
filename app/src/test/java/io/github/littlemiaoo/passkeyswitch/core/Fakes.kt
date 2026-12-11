@@ -97,6 +97,10 @@ class FakeChannelOpener(var next: (ChannelKind) -> ChannelOpenResult) : ChannelO
     }
 }
 
+// 直接取原值，不受 readOverride、readError 和断线影响
+fun FakePrivilegedSettings.snapshot(): CredentialSnapshot =
+    CredentialSnapshot(this[CredentialKey.ENABLED], this[CredentialKey.PRIMARY], this[CredentialKey.AUTOFILL])
+
 fun fakeSettingsOf(snapshot: CredentialSnapshot) = FakePrivilegedSettings(
     mapOf(
         CredentialKey.ENABLED to snapshot.enabled,
@@ -129,5 +133,6 @@ class FakeKeyValueFile(initialDisk: Map<String, String> = emptyMap()) : KeyValue
 }
 
 const val KEY_PENDING = "pending_check"
+const val KEY_UNDO = "undo"
 
 fun newStateStore(file: FakeKeyValueFile = FakeKeyValueFile()): StateStore = ConfirmedStateStore(file)

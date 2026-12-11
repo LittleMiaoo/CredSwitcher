@@ -1,13 +1,19 @@
 package io.github.littlemiaoo.passkeyswitch.core
 
-/** 有组件时按组件集合比较，忽略写法和顺序。 */
+/**
+ * 有组件时按组件集合比较，忽略写法和顺序；没有组件时按原始值比较。
+ * 未设置、空串和占位值必须区分，否则撤销或恢复会误以为已经一致而不写入。
+ */
 internal fun restoredSame(actual: SettingValue, backup: SettingValue): Boolean {
-    // 未设置、空串和有值必须区分，否则会误以为已经恢复
     if ((actual is SettingValue.Unset) != (backup is SettingValue.Unset)) return false
-    if (actual.components() != backup.components()) return false
-    if (backup == SettingValue.Present("")) return actual == SettingValue.Present("")
-    return true
+    val actualComponents = actual.components()
+    val backupComponents = backup.components()
+    if (actualComponents.isEmpty() && backupComponents.isEmpty()) return actual == backup
+    return actualComponents == backupComponents
 }
+
+/** 未设置和空串都算「无」。 */
+fun SettingValue.isNone(): Boolean = this == SettingValue.Unset || this == SettingValue.Present("")
 
 /** UNDO 撤销已核对通过的改动，REVERT 撤回没核对通过的操作。 */
 enum class ChangeKind {
@@ -16,14 +22,17 @@ enum class ChangeKind {
     val isUserChange: Boolean get() = this == PASSKEY || this == AUTOFILL || this == UNIFY
 }
 
-/** 读回值的比较方式：SAME 按含义相等，INCLUDES 只要求包含预期组件。 */
-enum class Match { SAME, INCLUDES }
+/** 读回值的比较方式：SAME 按含义相等，INCLUDES 只要求包含预期组件，NONE 接受未设置或空串。 */
+enum class Match { SAME, INCLUDES, NONE }
+
+/** 系统设置里选「无」时写入的是空串，不是删除该项。 */
+val PRIMARY_NONE: SettingValue = SettingValue.Present("")
 
 /** [before] 为 null 表示不知道写入前的值。 */
 data class KeyChange(val key: CredentialKey, val before: SettingValue?, val after: SettingValue, val match: Match)
 
 /**
- * [changes] 是核对范围，[writes] 才是写入范围。
+ * [changes] 是核对范围，[writes] 才是写入范围；撤销和撤回只处理写过的项。
  * [createdBackup] 表示备份由这次操作（或它要撤回的操作）新建。
  */
 data class ChangeRecord(val kind: ChangeKind, val changes: List<KeyChange>, val createdBackup: Boolean = false) {
@@ -31,29 +40,48 @@ data class ChangeRecord(val kind: ChangeKind, val changes: List<KeyChange>, val 
     val dropsBackupIfNothingChanged: Boolean
         get() = createdBackup && kind.isUserChange
 
+    /**
+     * 为真时，这次操作无论是否核对通过，更早的撤销记录都作废，避免「撤销上一次改动」改到更早的项。
+     * 撤销、恢复和撤回不算：它们没写进去时还要按原记录重试。
+     */
+    val supersedesUndo: Boolean
+        get() = kind.isUserChange && writes.isNotEmpty()
+
     /** 实际要写入的项；已经满足预期的项只核对、不写。 */
     val writes: List<KeyChange>
-        get() = changes.filter { it.before == null || !matches(it.before, it.after, Match.SAME) }
+        get() = changes.filter { it.before == null || !matches(it.before, it.after, it.match) }
 
+    /** 包括只核对、不写入的项。 */
     fun reachedAfter(actual: CredentialSnapshot): Boolean =
         changes.all { matches(actual[it.key], it.after, it.match) }
 
-    /** 涉及的项都还是操作前的值；有未知的 before 时为 false。 */
+    /** 写入范围内的项都还是操作前的值；有未知的 before 时为 false。 */
     fun stillBefore(actual: CredentialSnapshot): Boolean =
-        changes.all { it.before != null && matches(actual[it.key], it.before, Match.SAME) }
+        writes.all { it.before != null && matches(actual[it.key], it.before, Match.SAME) }
 
     val canRevert: Boolean get() = changes.all { it.before != null }
 
     /**
-     * 转成撤销记录：预期值换成读回的实际值。
+     * 转成撤销记录：只保留写过的项，预期值换成读回的实际值。
      * 一律按 SAME 比较，否则用户之后多启用的组件会被误当作没改过。
      */
     fun settledAt(actual: CredentialSnapshot): ChangeRecord =
-        copy(changes = changes.map { it.copy(after = actual[it.key], match = Match.SAME) })
+        copy(changes = writes.map { it.copy(after = actual[it.key], match = Match.SAME) })
 }
 
-/** 至少改一项；两项都改即统一为一个应用。 */
-data class ChangeTarget(val passkey: ComponentId? = null, val autofill: ComponentId? = null)
+/** 通行密钥和密码填充至少改一侧，两侧都改即统一为一个应用；同一侧不能既选组件又选「无」。 */
+data class ChangeTarget(
+    val passkey: ComponentId? = null,
+    val autofill: ComponentId? = null,
+    val clearPrimary: Boolean = false,
+    val clearAutofill: Boolean = false,
+) {
+    init {
+        require(passkey != null || autofill != null || clearPrimary || clearAutofill) { "target is empty" }
+        require(!(passkey != null && clearPrimary)) { "passkey and clearPrimary are exclusive" }
+        require(!(autofill != null && clearAutofill)) { "autofill and clearAutofill are exclusive" }
+    }
+}
 
 operator fun CredentialSnapshot.get(key: CredentialKey): SettingValue = when (key) {
     CredentialKey.ENABLED -> enabled
@@ -64,40 +92,46 @@ operator fun CredentialSnapshot.get(key: CredentialKey): SettingValue = when (ke
 fun matches(actual: SettingValue, expected: SettingValue, match: Match): Boolean = when (match) {
     Match.SAME -> restoredSame(actual, expected)
     Match.INCLUDES -> actual.components().containsAll(expected.components())
+    Match.NONE -> actual.isNone()
 }
 
-/** 已经满足的项不出现在计划里。 */
+/** 已满足的项也进入核对范围，以便发现写入期间被别处改掉的情况。 */
 fun planChange(current: CredentialSnapshot, target: ChangeTarget): ChangeRecord {
-    require(target.passkey != null || target.autofill != null) { "target is empty" }
     val changes = mutableListOf<KeyChange>()
     target.passkey?.let { passkey ->
-        if (passkey !in current.enabled.components()) {
-            val joined = (current.enabled.tokens() + passkey.flatten()).joinToString(":")
-            changes += KeyChange(CredentialKey.ENABLED, current.enabled, SettingValue.Present(joined), Match.INCLUDES)
+        val enabledAfter = if (passkey in current.enabled.components()) {
+            current.enabled
+        } else {
+            SettingValue.Present((current.enabled.tokens() + passkey.flatten()).joinToString(":"))
         }
-        if (current.primary.components() != setOf(passkey)) {
-            changes += KeyChange(CredentialKey.PRIMARY, current.primary, SettingValue.Present(passkey.flatten()), Match.SAME)
-        }
+        changes += KeyChange(CredentialKey.ENABLED, current.enabled, enabledAfter, Match.INCLUDES)
+        changes += KeyChange(CredentialKey.PRIMARY, current.primary, SettingValue.Present(passkey.flatten()), Match.SAME)
+    }
+    if (target.clearPrimary) {
+        changes += KeyChange(CredentialKey.PRIMARY, current.primary, PRIMARY_NONE, Match.NONE)
     }
     target.autofill?.let { autofill ->
-        if (current.autofill.components() != setOf(autofill)) {
-            changes += KeyChange(CredentialKey.AUTOFILL, current.autofill, SettingValue.Present(autofill.flatten()), Match.SAME)
-        }
+        changes += KeyChange(CredentialKey.AUTOFILL, current.autofill, SettingValue.Present(autofill.flatten()), Match.SAME)
     }
+    if (target.clearAutofill) {
+        changes += KeyChange(CredentialKey.AUTOFILL, current.autofill, SettingValue.Unset, Match.NONE)
+    }
+    val passkeySide = target.passkey != null || target.clearPrimary
+    val autofillSide = target.autofill != null || target.clearAutofill
     val kind = when {
-        target.passkey != null && target.autofill != null -> ChangeKind.UNIFY
-        target.passkey != null -> ChangeKind.PASSKEY
+        passkeySide && autofillSide -> ChangeKind.UNIFY
+        passkeySide -> ChangeKind.PASSKEY
         else -> ChangeKind.AUTOFILL
     }
     return ChangeRecord(kind, changes)
 }
 
-/** 按原始写法写回 [record] 涉及的每一项。 */
+/** 只写回 [record] 写过的项，并保留原始写法。 */
 fun planBackTo(current: CredentialSnapshot, record: ChangeRecord, kind: ChangeKind): ChangeRecord {
     require(record.canRevert) { "record has unknown before values" }
     return ChangeRecord(
         kind,
-        record.changes.map { KeyChange(it.key, current[it.key], it.before!!, Match.SAME) },
+        record.writes.map { KeyChange(it.key, current[it.key], it.before!!, Match.SAME) },
         record.createdBackup,
     )
 }

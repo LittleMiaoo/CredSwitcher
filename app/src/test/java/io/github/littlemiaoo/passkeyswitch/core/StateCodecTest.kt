@@ -47,6 +47,11 @@ class StateCodecTest {
         assertEquals(plain, StateCodec.decodeRecord(StateCodec.encodeRecord(plain)))
     }
 
+    @Test fun noneMatchRoundTrips() {
+        val record = planChange(snapshot, ChangeTarget(clearPrimary = true))
+        assertEquals(record, StateCodec.decodeRecord(StateCodec.encodeRecord(record)))
+    }
+
     @Test fun v1SwitchPendingBecomesTwoKeyPasskeyRecord() {
         val r = StateCodec.decodePendingRecord(V1_PENDING_SWITCH)!!
         assertEquals(ChangeKind.PASSKEY, r.kind)

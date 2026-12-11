@@ -21,7 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 配对成功或超时后自行停止，不常驻后台。 */
+/** 配对成功、超时或用户划掉 App 后自行停止，不常驻后台。 */
 class PairingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var discovery: WirelessDebugDiscovery? = null
@@ -127,6 +127,18 @@ class PairingService : Service() {
         stopSelf()
     }
 
+    // 必须先取消协程和发现，再撤通知：否则 onDestroy 之前发现端口会再发一条常驻通知，
+    // 那时服务已不在前台，这条通知就划不掉了
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        scope.cancel()
+        discovery?.close()
+        discovery = null
+        clearNotificationAndState(this)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         scope.cancel()
         discovery?.close()
@@ -198,6 +210,11 @@ class PairingService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, PairingService::class.java))
+            clearNotificationAndState(context)
+        }
+
+        // 已配对成功时保留结论
+        private fun clearNotificationAndState(context: Context) {
             context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
             if (PairingStateHolder.state.value != PairingState.Paired) PairingStateHolder.update(PairingState.Idle)
         }

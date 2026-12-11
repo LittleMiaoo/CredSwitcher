@@ -70,15 +70,10 @@ private fun TopBar(state: MainUiState, actions: MainActions, debugMenu: List<Deb
             }
         },
         actions = {
-            IconButton(
-                onClick = {
-                    actions.onRefresh()
-                    // 读到的值和结果都显示在切换页，在连接页点刷新时切过去，免得看不到结果
-                    if (state.tab != Tab.SWITCH) actions.onSelectTab(Tab.SWITCH)
-                },
-                enabled = !state.busy,
-            ) {
-                Icon(painterResource(R.drawable.ic_refresh), contentDescription = stringResource(R.string.action_refresh))
+            if (showRefreshAction(state)) {
+                IconButton(onClick = actions.onRefresh, enabled = !state.busy) {
+                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = stringResource(R.string.action_refresh))
+                }
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) {

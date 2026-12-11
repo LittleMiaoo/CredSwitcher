@@ -4,6 +4,7 @@ import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Present
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Unset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import io.github.littlemiaoo.passkeyswitch.core.CredentialKey.AUTOFILL
 import io.github.littlemiaoo.passkeyswitch.core.CredentialKey.ENABLED
@@ -27,9 +28,61 @@ class ChangeRulesTest {
         )
     }
 
-    @Test fun satisfiedKeysAreNotPlanned() {
-        val current = CredentialSnapshot(Present(X.flatten() + ":" + OP.flatten()), Present(OP.flatten()), Present("com.onepassword.android/.Autofill"))
-        assertTrue(planChange(current, ChangeTarget(passkey = OP, autofill = OP_AF)).changes.isEmpty())
+    @Test fun satisfiedKeysAreVerifiedButNotWritten() {
+        val current = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}"), Present(X.flatten()), Present(OP_AF.flatten()))
+        val r = planChange(current, ChangeTarget(OP, OP_AF))
+        assertEquals(listOf(ENABLED, PRIMARY, AUTOFILL), r.changes.map { it.key })
+        assertEquals(listOf(PRIMARY), r.writes.map { it.key })
+        assertEquals(KeyChange(ENABLED, current.enabled, current.enabled, Match.INCLUDES), r.changes[0])
+    }
+
+    @Test fun settledRecordKeepsOnlyWrittenKeys() {
+        val current = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}"), Present(X.flatten()), Present(OP_AF.flatten()))
+        val after = current.copy(primary = Present(OP.flatten()))
+        assertEquals(listOf(PRIMARY), planChange(current, ChangeTarget(OP, OP_AF)).settledAt(after).changes.map { it.key })
+    }
+
+    @Test fun planBackToCoversOnlyWrittenKeys() {
+        val current = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}"), Present(X.flatten()), Present(OP_AF.flatten()))
+        val record = planChange(current, ChangeTarget(OP, OP_AF))           // 只写 PRIMARY
+        val now = current.copy(primary = Present(OP.flatten()), autofill = Present(BW_AF.flatten()))
+        assertEquals(listOf(PRIMARY), planBackTo(now, record, ChangeKind.REVERT).changes.map { it.key })
+    }
+
+    @Test fun noneMatchAcceptsUnsetAndEmptyOnly() {
+        assertTrue(matches(Unset, PRIMARY_NONE, Match.NONE))
+        assertTrue(matches(Present(""), PRIMARY_NONE, Match.NONE))
+        assertFalse(matches(Present(OP.flatten()), PRIMARY_NONE, Match.NONE))
+    }
+
+    @Test fun clearPrimaryPlansOnlyPrimary() {
+        val r = planChange(base, ChangeTarget(clearPrimary = true))
+        assertEquals(ChangeKind.PASSKEY, r.kind)
+        assertEquals(listOf(KeyChange(PRIMARY, base.primary, PRIMARY_NONE, Match.NONE)), r.changes)
+    }
+
+    @Test fun clearAutofillPlansOnlyAutofill() {
+        val r = planChange(base, ChangeTarget(clearAutofill = true))
+        assertEquals(ChangeKind.AUTOFILL, r.kind)
+        assertEquals(listOf(KeyChange(AUTOFILL, base.autofill, Unset, Match.NONE)), r.changes)
+    }
+
+    @Test fun clearWhenAlreadyNoneWritesNothing() {
+        assertTrue(planChange(base.copy(primary = Present("")), ChangeTarget(clearPrimary = true)).writes.isEmpty())
+        assertTrue(planChange(base.copy(autofill = Unset), ChangeTarget(clearAutofill = true)).writes.isEmpty())
+    }
+
+    @Test fun targetCannotSetAndClearTheSameSide() {
+        assertThrows(IllegalArgumentException::class.java) { ChangeTarget(passkey = OP, clearPrimary = true) }
+        assertThrows(IllegalArgumentException::class.java) { ChangeTarget(autofill = OP_AF, clearAutofill = true) }
+        assertThrows(IllegalArgumentException::class.java) { ChangeTarget() }
+    }
+
+    @Test fun restoreStillWritesUnsetOverEmpty() {
+        val backup = base.copy(primary = Unset)
+        val r = planRestore(base.copy(primary = Present("")), backup)
+        assertEquals(listOf(PRIMARY), r.writes.map { it.key })
+        assertEquals(Unset, r.writes.single().after)
     }
 
     @Test fun unifyWritesPasskeyKeysBeforeAutofill() {
@@ -55,6 +108,17 @@ class ChangeRulesTest {
         assertFalse(matches(Present("null"), Unset, Match.SAME))
         assertTrue(matches(Present(""), Present(""), Match.SAME))
         assertTrue(matches(Unset, Unset, Match.SAME))
+    }
+
+    // 占位值和空串不能算相同，否则撤销时不会写回占位值
+    @Test fun sameMatchComparesRawWhenNeitherSideHasComponents() {
+        assertFalse(restoredSame(Present(""), Present("credential-provider")))
+        assertFalse(restoredSame(Present("credential-provider"), Present("")))
+        assertTrue(restoredSame(Present("credential-provider"), Present("credential-provider")))
+        // 有组件时，短写法和完整写法算相同
+        assertTrue(restoredSame(Present("com.onepassword.android/.Autofill"), Present(OP_AF.flatten())))
+        val placeholder = base.copy(autofill = Present("credential-provider"))
+        assertTrue(restoreRows(base.copy(autofill = Present("")), placeholder)[2].changes)
     }
 
     @Test fun includesMatchAllowsExtraEntries() {
@@ -87,7 +151,8 @@ class ChangeRulesTest {
         )
         val back = planBackTo(current, record, ChangeKind.UNDO)
         assertEquals(ChangeKind.UNDO, back.kind)
-        assertEquals(listOf(ENABLED, PRIMARY), back.changes.map { it.key })
+        // PRIMARY 起初已满足，原记录没写过它
+        assertEquals(listOf(ENABLED), back.changes.map { it.key })
         assertEquals(listOf(ENABLED), back.writes.map { it.key })
         val enabled = back.changes.first()
         assertEquals(oldEnabled, enabled.after)

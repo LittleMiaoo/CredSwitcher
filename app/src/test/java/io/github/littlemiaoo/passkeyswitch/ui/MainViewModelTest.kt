@@ -3,11 +3,14 @@ package io.github.littlemiaoo.passkeyswitch.ui
 import io.github.littlemiaoo.passkeyswitch.BuildVariantHooks
 import io.github.littlemiaoo.passkeyswitch.adb.PairingState
 import io.github.littlemiaoo.passkeyswitch.core.BW
+import io.github.littlemiaoo.passkeyswitch.core.BW_AF
 import io.github.littlemiaoo.passkeyswitch.core.Backup
 import io.github.littlemiaoo.passkeyswitch.core.ChangeKind
+import io.github.littlemiaoo.passkeyswitch.core.ChangeRecord
 import io.github.littlemiaoo.passkeyswitch.core.ChangeTarget
 import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
+import io.github.littlemiaoo.passkeyswitch.core.ComponentId
 import io.github.littlemiaoo.passkeyswitch.core.Conflict
 import io.github.littlemiaoo.passkeyswitch.core.ConnectionState
 import io.github.littlemiaoo.passkeyswitch.core.CredentialKey
@@ -16,9 +19,12 @@ import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsLog
 import io.github.littlemiaoo.passkeyswitch.core.FakeChannelOpener
 import io.github.littlemiaoo.passkeyswitch.core.FakeKeyValueFile
 import io.github.littlemiaoo.passkeyswitch.core.KEY_PENDING
+import io.github.littlemiaoo.passkeyswitch.core.KeyChange
+import io.github.littlemiaoo.passkeyswitch.core.Match
 import io.github.littlemiaoo.passkeyswitch.core.OP
 import io.github.littlemiaoo.passkeyswitch.core.OP_AF
 import io.github.littlemiaoo.passkeyswitch.core.OperationResult
+import io.github.littlemiaoo.passkeyswitch.core.PasskeySupport
 import io.github.littlemiaoo.passkeyswitch.core.PersistedState
 import io.github.littlemiaoo.passkeyswitch.core.PrivilegedSettings
 import io.github.littlemiaoo.passkeyswitch.core.ProviderEntry
@@ -26,9 +32,11 @@ import io.github.littlemiaoo.passkeyswitch.core.ProviderSource
 import io.github.littlemiaoo.passkeyswitch.core.RollbackResult
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Present
+import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Unset
 import io.github.littlemiaoo.passkeyswitch.core.ShizukuState
 import io.github.littlemiaoo.passkeyswitch.core.StepStatus
 import io.github.littlemiaoo.passkeyswitch.core.TimelineStep
+import io.github.littlemiaoo.passkeyswitch.core.UnifyCandidate
 import io.github.littlemiaoo.passkeyswitch.core.V1_BACKUP
 import io.github.littlemiaoo.passkeyswitch.core.V1_PENDING_RESTORE
 import io.github.littlemiaoo.passkeyswitch.core.WirelessInputs
@@ -69,8 +77,10 @@ internal val fakeAutofill = listOf(
 internal class FakeProviderSource : ProviderSource {
     var list = fakeProviders
     var autofill = fakeAutofill
+    var credman: ComponentId? = null
     override fun providers() = list
     override fun autofillServices() = autofill
+    override fun credentialAutofillService() = credman
     override fun labelOf(packageName: String) = fakeProviders.firstOrNull { it.component.packageName == packageName }?.displayName
 }
 
@@ -379,6 +389,18 @@ class MainViewModelTest {
         assertTrue(showManualPairForm(PairingState.Searching, notificationsAllowed = true, searchTimedOut = true))
         assertFalse(showManualPairForm(PairingState.Searching, notificationsAllowed = true, searchTimedOut = false))
         assertFalse(showManualPairForm(PairingState.AwaitingCode(1), notificationsAllowed = true, searchTimedOut = false))
+    }
+
+    @Test fun shizukuBinderInBackgroundWaitsForForeground() = scope.runTest {
+        val vm = viewModel(); advanceUntilIdle()
+        vm.onBackground()
+        shizuku = ShizukuState.READY
+        vm.onShizukuChanged(); advanceUntilIdle()
+        assertEquals(ShizukuState.READY, vm.state.value.shizuku)
+        assertTrue(channels.kinds.isEmpty()); assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        vm.onForeground(); vm.onShizukuChanged(); advanceUntilIdle()   // 同 Activity 的 onStart → onResume
+        assertEquals(ConnectionState.Connected(ChannelKind.SHIZUKU), vm.state.value.connection)
+        assertEquals(listOf(ChannelKind.SHIZUKU), channels.kinds)
     }
 
     @Test fun operationsReuseOneConnection() = scope.runTest {
@@ -775,6 +797,19 @@ class MainViewModelTest {
         assertTrue(changesLocked(vm.state.value))
         assertEquals(Present(BW.flatten()), vm.state.value.current?.primary)
         assertEquals(7000L, vm.state.value.currentReadAtMillis)
+        assertEquals(Present(BW.flatten()), (vm.state.value.result as OperationResult.Mismatch).conflict.actual.primary)
+    }
+
+    @Test fun autoReadAfterReconnectUpdatesMismatchTable() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        vm.onDisconnectClicked()
+        settings.stored[CredentialKey.AUTOFILL] = Present(BW_AF.flatten())
+        vm.onConnectClicked(ChannelKind.SHIZUKU); advanceUntilIdle()
+        val mismatch = vm.state.value.result as OperationResult.Mismatch
+        assertEquals(Present(BW_AF.flatten()), mismatch.conflict.actual.autofill)
+        assertTrue(changesLocked(vm.state.value))
     }
 
     @Test fun failedRefreshKeepsMismatchChoices() = scope.runTest {
@@ -797,6 +832,115 @@ class MainViewModelTest {
         vm.onAcceptPendingClicked()
         assertFalse(vm.state.value.hasPending)
         assertFalse(changesLocked(vm.state.value))
+    }
+
+    @Test fun refreshingIsSetOnlyForManualRead() = scope.runTest {
+        val vm = connectedViewModel()
+        var seen: Boolean? = null
+        settings.beforeRead = { seen = vm.state.value.refreshing }
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertEquals(true, seen); assertFalse(vm.state.value.refreshing)
+        // 切换操作里的读取不算手动刷新
+        seen = null
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        assertEquals(false, seen)
+        assertFalse(vm.state.value.refreshing)
+    }
+
+    @Test fun autoReadAfterConnectNeverSetsRefreshing() = scope.runTest {
+        shizuku = ShizukuState.READY
+        val seen = mutableListOf<Boolean>()
+        lateinit var vm: MainViewModel
+        settings.beforeRead = { seen += vm.state.value.refreshing }
+        vm = viewModel()
+        advanceUntilIdle()
+        assertEquals(ConnectionState.Connected(ChannelKind.SHIZUKU), vm.state.value.connection)
+        assertEquals(base, vm.state.value.current)
+        assertTrue(seen.isNotEmpty())
+        assertTrue(seen.none { it })
+        assertFalse(vm.state.value.refreshing)
+    }
+
+    @Test fun pullWhileBusyIsIgnored() = scope.runTest {
+        val vm = connectedViewModel()
+        var duringWrite: Boolean? = null
+        var pulled = false
+        settings.beforeWrite = {
+            if (!pulled) {
+                pulled = true
+                vm.onReadCurrentClicked()
+                duringWrite = vm.state.value.refreshing
+            }
+        }
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        // 忙碌时的刷新被忽略，没有第二次读取顶掉操作结果
+        assertEquals(false, duringWrite)
+        assertFalse(vm.state.value.refreshing)
+        assertEquals(ChangeKind.PASSKEY, (vm.state.value.result as OperationResult.Verified).kind)
+        assertEquals(UserAction.PASSKEY, vm.state.value.resultAction)
+    }
+
+    // 操作中途存储里已有待核对记录，同步过来会让「撤销」闪一下
+    @Test fun pullWhileBusyDoesNotSyncStoreFlagsMidOperation() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        assertTrue(undoOnResultBar(vm.state.value))
+        var pulled = false
+        var pendingDuringWrite: Boolean? = null
+        var undoOnBarDuringWrite: Boolean? = null
+        settings.beforeWrite = {
+            if (!pulled) {
+                pulled = true
+                vm.onReadCurrentClicked()
+                pendingDuringWrite = vm.state.value.hasPending
+                undoOnBarDuringWrite = undoOnResultBar(vm.state.value)
+            }
+        }
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        assertEquals(false, pendingDuringWrite)
+        assertEquals(true, undoOnBarDuringWrite)
+        assertEquals(ChangeKind.AUTOFILL, (vm.state.value.result as OperationResult.Verified).kind)
+        assertFalse(vm.state.value.hasPending)
+        assertTrue(undoOnResultBar(vm.state.value))
+    }
+
+    @Test fun refreshFailureWithMismatchShowsNotice() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        val mismatch = vm.state.value.result as OperationResult.Mismatch
+        assertNull(vm.state.value.notice)
+        settings.readError = RuntimeException("boom")
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertEquals(mismatch, vm.state.value.result); assertEquals(Notice.REFRESH_FAILED, vm.state.value.notice)
+        vm.onNoticeShown(); assertNull(vm.state.value.notice)
+        settings.readError = null
+        vm.onDisconnectClicked()
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertEquals(mismatch, vm.state.value.result); assertEquals(Notice.CONNECT_FIRST, vm.state.value.notice)
+        assertFalse(vm.state.value.refreshing)
+    }
+
+    @Test fun successfulRefreshWithMismatchHasNoNotice() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Mismatch)
+        assertNull(vm.state.value.notice)
+    }
+
+    @Test fun refreshFailureWithoutMismatchUsesResultBar() = scope.runTest {
+        val vm = connectedViewModel()
+        settings.readError = RuntimeException("boom")
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertNull(vm.state.value.notice)
+        assertTrue(vm.state.value.result is OperationResult.Failed)
+    }
+
+    @Test fun refreshActionOnlyOnSwitchTab() {
+        assertTrue(showRefreshAction(MainUiState(tab = Tab.SWITCH)))
+        assertFalse(showRefreshAction(MainUiState(tab = Tab.CONNECT)))
     }
 
     @Test fun acceptThatCannotBeSavedSaysSo() = scope.runTest {
@@ -943,6 +1087,90 @@ class MainViewModelTest {
         assertFalse(changesLocked(vm.state.value))
     }
 
+    @Test fun revertAfterOutsideChangeAsksAgain() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        settings.stored[CredentialKey.AUTOFILL] = Present(BW_AF.flatten())
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        val again = vm.state.value.result as OperationResult.Mismatch
+        assertTrue(again.changedSinceShown)
+        assertEquals(Present(BW_AF.flatten()), settings[CredentialKey.AUTOFILL])
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        assertEquals(ChangeKind.REVERT, (vm.state.value.result as OperationResult.Verified).kind)
+    }
+
+    @Test fun refreshThenRevertUsesRefreshedValues() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        settings.stored[CredentialKey.AUTOFILL] = Present(BW_AF.flatten())
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertEquals(Present(BW_AF.flatten()), (vm.state.value.result as OperationResult.Mismatch).conflict.actual.autofill)
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        assertEquals(ChangeKind.REVERT, (vm.state.value.result as OperationResult.Verified).kind)   // 不再多要一次确认
+    }
+
+    @Test fun offlineRevertKeepsMismatchAndLock() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onRecheckClicked(); advanceUntilIdle()
+        val mismatch = vm.state.value.result as OperationResult.Mismatch
+        vm.onDisconnectClicked()
+        val writes = settings.writes.size
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        assertEquals(mismatch.conflict, (vm.state.value.result as OperationResult.Mismatch).conflict)
+        assertTrue(changesLocked(vm.state.value))
+        assertTrue(vm.state.value.hasPending)
+        assertEquals(Notice.CONNECT_FIRST, vm.state.value.notice)
+        assertEquals(writes, settings.writes.size)
+    }
+
+    @Test fun revertThatLosesTheChannelKeepsMismatchAndLock() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onRecheckClicked(); advanceUntilIdle()
+        val mismatch = vm.state.value.result as OperationResult.Mismatch
+        val writes = settings.writes.size
+        settings.connected = false; settings.reconnectSucceeds = false
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        assertEquals(mismatch.conflict, (vm.state.value.result as OperationResult.Mismatch).conflict)
+        assertTrue(changesLocked(vm.state.value))
+        assertTrue(vm.state.value.hasPending)
+        assertEquals(Notice.CONNECT_FIRST, vm.state.value.notice)
+        assertEquals(writes, settings.writes.size)
+    }
+
+    @Test fun offlineAcceptAfterOfflineRevertClearsRecord() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onRecheckClicked(); advanceUntilIdle()
+        vm.onDisconnectClicked()
+        val writes = settings.writes.size
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        vm.onAcceptPendingClicked()
+        assertFalse(vm.state.value.hasPending)
+        assertFalse(changesLocked(vm.state.value))
+        assertFalse(vm.state.value.result is OperationResult.Mismatch)
+        assertEquals(writes, settings.writes.size)
+    }
+
+    @Test fun reconnectAfterOfflineRevertRefreshesActualThenRevertChecksIt() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onRecheckClicked(); advanceUntilIdle()
+        vm.onDisconnectClicked()
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        settings.stored[CredentialKey.AUTOFILL] = Present(BW_AF.flatten())
+        vm.onConnectClicked(ChannelKind.SHIZUKU); advanceUntilIdle()
+        assertEquals(Present(BW_AF.flatten()), (vm.state.value.result as OperationResult.Mismatch).conflict.actual.autofill)
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        assertEquals(ChangeKind.REVERT, (vm.state.value.result as OperationResult.Verified).kind)
+        assertEquals(base, stored())
+        assertFalse(vm.state.value.hasPending)
+    }
+
     @Test fun redoRestoreForV1RecordAcceptsThenPreviews() = scope.runTest {
         // 旧格式的恢复记录没有恢复前的值
         file.commit(mapOf("backup" to V1_BACKUP, KEY_PENDING to V1_PENDING_RESTORE))
@@ -1000,11 +1228,62 @@ class MainViewModelTest {
     }
 
     @Test fun displayNameHandlesUnsetEmptyAndUnknown() {
+        val names = SettingNames(fakeProviders, fakeAutofill, none = "无", follow = "跟随通行密钥提供方", credmanAutofill = null)
         assertNull(displayNameOf(fakeAutofill, SettingValue.Unset))
         assertNull(displayNameOf(fakeAutofill, Present("")))
+        assertEquals("无", names.autofill(SettingValue.Unset))
+        assertEquals("无", names.autofill(Present("")))
         assertEquals("1Password", displayNameOf(fakeAutofill, Present("com.onepassword.android/.Autofill")))
         assertEquals("gone.pkg", displayNameOf(fakeAutofill, Present("gone.pkg/.Svc")))
         assertEquals("garbage", displayNameOf(fakeAutofill, Present("garbage")))
+    }
+
+    @Test fun passkeyNoneClearsPrimaryOnlyAndOffersUndo() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onPasskeyNoneChosen(); advanceUntilIdle()
+        assertEquals(ChangeKind.PASSKEY, (vm.state.value.result as OperationResult.Verified).kind)
+        assertTrue(isNone(settings[CredentialKey.PRIMARY]))
+        assertEquals(base.enabled, settings[CredentialKey.ENABLED])
+        assertEquals(base.autofill, settings[CredentialKey.AUTOFILL])
+        assertTrue(undoOnResultBar(vm.state.value))
+        vm.onUndoClicked(); advanceUntilIdle()
+        assertEquals(base.primary, settings[CredentialKey.PRIMARY])
+    }
+
+    @Test fun autofillNoneDeletesAutofillOnly() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onAutofillNoneChosen(); advanceUntilIdle()
+        assertEquals(ChangeKind.AUTOFILL, (vm.state.value.result as OperationResult.Verified).kind)
+        assertEquals(SettingValue.Unset, settings[CredentialKey.AUTOFILL])
+        assertEquals(base.enabled, settings[CredentialKey.ENABLED])
+        assertEquals(base.primary, settings[CredentialKey.PRIMARY])
+    }
+
+    @Test fun placeholderShowsFollowAndNoneStillDeletes() = scope.runTest {
+        settings.stored[CredentialKey.AUTOFILL] = Present(AUTOFILL_CREDMAN_PLACEHOLDER)
+        val vm = connectedViewModel()
+        assertTrue(followsPasskeyProvider(vm.state.value.current!!.autofill, null))
+        assertFalse(isNone(vm.state.value.current!!.autofill))
+        vm.onAutofillNoneChosen(); advanceUntilIdle()
+        assertEquals(SettingValue.Unset, settings[CredentialKey.AUTOFILL])
+    }
+
+    @Test fun noneAndFollowDisplayNames() {
+        val credman = ComponentId("com.android.credentialmanager", "com.android.credentialmanager.autofill.CredentialAutofillService")
+        val names = SettingNames(fakeProviders, fakeAutofill, none = "无", follow = "跟随通行密钥提供方", credmanAutofill = credman)
+        assertEquals("无", names.autofill(SettingValue.Unset))
+        assertEquals("无", names.autofill(Present("")))
+        assertEquals("无", names.primary(Present("")))
+        assertEquals("跟随通行密钥提供方", names.autofill(Present(AUTOFILL_CREDMAN_PLACEHOLDER)))
+        assertEquals("跟随通行密钥提供方", names.autofill(Present(credman.flatten())))
+        assertEquals("1Password", names.autofill(Present(OP_AF.flatten())))
+    }
+
+    @Test fun credmanAutofillComesFromProviderSource() = scope.runTest {
+        val credman = ComponentId("com.android.credentialmanager", "com.android.credentialmanager.autofill.CredentialAutofillService")
+        providerSource.credman = credman
+        val vm = viewModel()
+        assertEquals(credman, vm.state.value.credmanAutofill)
     }
 
     @Test fun entryVisibilityRules() {
@@ -1057,5 +1336,122 @@ class MainViewModelTest {
         // 记录已不在，或只是无法核对时都不锁
         assertFalse(changesLocked(read.copy(result = mismatch)))
         assertFalse(changesLocked(pending.copy(result = OperationResult.Unverifiable(record))))
+    }
+
+    @Test fun failedFinalizeKeepsUndoOffResultBarAndOffersRecheck() = scope.runTest {
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        assertTrue(undoOnResultBar(vm.state.value))
+        file.shouldFail = { it[KEY_PENDING] == null }
+        vm.onPasskeyNoneChosen(); advanceUntilIdle()
+        assertEquals(ChangeKind.PASSKEY, (vm.state.value.result as OperationResult.Verified).kind)
+        assertTrue(vm.state.value.hasPending)
+        assertTrue(vm.state.value.hasUndo)
+        // 撤销记录还是更早那次改动的，结果条上不能带「撤销」
+        assertFalse(undoOnResultBar(vm.state.value))
+        assertTrue(showRecheckEntry(vm.state.value))
+    }
+
+    @Test fun resultBarUndoOnlyWithoutPendingRecord() {
+        val changed = MainUiState(current = base, hasUndo = true, result = OperationResult.Verified(ChangeKind.PASSKEY, base))
+        assertTrue(undoOnResultBar(changed))
+        assertFalse(showUndoEntry(changed))
+        // 收尾没保存，撤销记录可能属于更早的改动
+        val unfinished = changed.copy(hasPending = true)
+        assertFalse(undoOnResultBar(unfinished))
+        assertTrue(showUndoEntry(unfinished))
+        assertTrue(showRecheckEntry(unfinished))
+    }
+
+    @Test fun otherEnabledCountExcludesPrimaryAndUninstalled() {
+        val gone = "com.example.gone/.Svc"
+        val current = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}:$gone"), Present(X.flatten()), Unset)
+        assertEquals(1, otherEnabledCount(current, fakeProviders))
+    }
+
+    @Test fun otherEnabledCountTreatsShortAndFullFormAsOne() {
+        val short = OP.packageName + "/." + OP.className.removePrefix(OP.packageName + ".")
+        val current = CredentialSnapshot(Present("$short:${OP.flatten()}:${X.flatten()}"), Present(X.flatten()), Unset)
+        assertEquals(1, otherEnabledCount(current, fakeProviders))
+    }
+
+    @Test fun otherEnabledCountWithPrimaryNoneCountsAllInstalledEnabled() {
+        val enabled = Present("${X.flatten()}:${OP.flatten()}")
+        assertEquals(2, otherEnabledCount(CredentialSnapshot(enabled, Present(""), Unset), fakeProviders))
+        assertEquals(2, otherEnabledCount(CredentialSnapshot(enabled, Unset, Unset), fakeProviders))
+    }
+
+    @Test fun otherEnabledCountIsZeroWhenEnabledUnset() {
+        assertEquals(0, otherEnabledCount(CredentialSnapshot(Unset, Present(X.flatten()), Unset), fakeProviders))
+    }
+
+    @Test fun packageLineOnlyForInstalledSingleComponent() {
+        assertEquals(OP.packageName, packageLineOf(fakeProviders, Present(OP.flatten())))
+        assertNull(packageLineOf(fakeProviders, Unset))
+        assertNull(packageLineOf(fakeProviders, Present("")))
+        assertNull(packageLineOf(fakeProviders, Present("credential-provider")))
+        assertNull(packageLineOf(fakeProviders, Present("com.example.gone/.Svc")))
+    }
+
+    @Test fun readCurrentAlsoRequeriesInstalledLists() = scope.runTest {
+        val vm = viewModel()
+        val newList = listOf(fakeProviders.first())
+        providerSource.list = newList
+        providerSource.autofill = emptyList()
+        // 查询已安装列表不依赖连接
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertEquals(newList, vm.state.value.providers)
+        assertEquals(emptyList<ProviderEntry>(), vm.state.value.autofillServices)
+    }
+
+    @Test fun noneRowSelectedOnlyForUnsetOrEmpty() {
+        assertTrue(isNone(SettingValue.Unset)); assertTrue(isNone(Present("")))
+        assertFalse(isNone(Present(AUTOFILL_CREDMAN_PLACEHOLDER)))
+    }
+
+    @Test fun revertScopeIsWrittenKeysOrTheWholeRevertRecord() {
+        // 统一为 OP 只需写首选，另两项只核对
+        val start = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}"), Present(X.flatten()), Present(OP_AF.flatten()))
+        val unify = planChange(start, ChangeTarget(OP, OP_AF))
+        assertEquals(listOf(false, true, false), unify.changes.map { inRevertScope(unify, it) })
+        // 没完成的撤回再试时，整条都在范围内
+        val revert = ChangeRecord(
+            ChangeKind.REVERT,
+            listOf(
+                KeyChange(CredentialKey.ENABLED, start.enabled, start.enabled, Match.SAME),
+                KeyChange(CredentialKey.PRIMARY, Present(OP.flatten()), start.primary, Match.SAME),
+            ),
+        )
+        assertEquals(listOf(CredentialKey.PRIMARY), revert.writes.map { it.key })
+        assertTrue(revert.changes.all { inRevertScope(revert, it) })
+    }
+
+    @Test fun rawFormOnlyWhenNamesMatchButRawDiffers() {
+        assertTrue(needsRawForm(changed = true, "无", "无", SettingValue.Unset, Present("")))
+        val follow = "跟随通行密钥提供方"
+        assertTrue(needsRawForm(changed = true, follow, follow, Present(AUTOFILL_CREDMAN_PLACEHOLDER), Present("x.y/.Z")))
+        assertFalse(needsRawForm(changed = true, "无", "1Password", SettingValue.Unset, Present(OP_AF.flatten())))
+        assertFalse(needsRawForm(changed = true, "无", "无", Present(""), Present("")))
+        // 短写法和完整写法不算有变化
+        assertFalse(needsRawForm(changed = false, "1Password", "1Password", Present("com.onepassword.android/.Autofill"), Present(OP_AF.flatten())))
+        assertEquals("未设置", rawFormOf(SettingValue.Unset, unset = "未设置", empty = "空值"))
+        assertEquals("空值", rawFormOf(Present(""), unset = "未设置", empty = "空值"))
+        assertEquals(AUTOFILL_CREDMAN_PLACEHOLDER, rawFormOf(Present(AUTOFILL_CREDMAN_PLACEHOLDER), unset = "未设置", empty = "空值"))
+    }
+
+    @Test fun unifyRowShowsUnknownTagOnlyWhenAllProvidersUnknown() {
+        val other = ComponentId(OP.packageName, "com.onepassword.android.OtherService")
+        val app = UnifyCandidate(
+            packageName = OP.packageName,
+            appLabel = "1Password",
+            providers = listOf(
+                ProviderEntry(OP, "1Password（A）", isSystem = false, passkey = PasskeySupport.UNKNOWN),
+                ProviderEntry(other, "1Password（B）", isSystem = false, passkey = PasskeySupport.UNKNOWN),
+            ),
+            autofill = listOf(ProviderEntry(OP_AF, "1Password", isSystem = false)),
+        )
+        assertEquals(PasskeySupport.UNKNOWN, unifyRowTag(app))
+        val mixed = app.copy(providers = listOf(app.providers[0], app.providers[1].copy(passkey = PasskeySupport.SUPPORTED)))
+        assertNull(unifyRowTag(mixed))
     }
 }

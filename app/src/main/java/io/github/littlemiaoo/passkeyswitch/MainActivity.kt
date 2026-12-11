@@ -20,7 +20,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +49,7 @@ import io.github.littlemiaoo.passkeyswitch.ui.ConnectPage
 import io.github.littlemiaoo.passkeyswitch.ui.MainActions
 import io.github.littlemiaoo.passkeyswitch.ui.MainScreen
 import io.github.littlemiaoo.passkeyswitch.ui.MainViewModel
+import io.github.littlemiaoo.passkeyswitch.ui.Notice
 import io.github.littlemiaoo.passkeyswitch.ui.PairingNotifications
 import io.github.littlemiaoo.passkeyswitch.ui.SwitchActions
 import io.github.littlemiaoo.passkeyswitch.ui.SwitchPage
@@ -76,6 +79,28 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 var showFeedback by remember { mutableStateOf(false) }
                 val copied = stringResource(R.string.diagnostics_copied)
+                val refreshFailed = stringResource(R.string.notice_refresh_failed)
+                val connectFirst = stringResource(R.string.notice_connect_first)
+                val goConnect = stringResource(R.string.action_go_connect)
+                // 挂起之后不能再读 state，提示可能已经换了
+                val notice = state.notice
+                LaunchedEffect(notice) {
+                    if (notice == null) return@LaunchedEffect
+                    // showSnackbar 挂起到提示消失；消失后再清掉，同一条提示才能再次出现
+                    when (notice) {
+                        Notice.REFRESH_FAILED -> snackbar.showSnackbar(refreshFailed)
+                        Notice.CONNECT_FIRST -> {
+                            // 带按钮的提示默认一直显示，会挡住之后的提示，所以限时
+                            val result = snackbar.showSnackbar(
+                                connectFirst,
+                                actionLabel = goConnect,
+                                duration = SnackbarDuration.Long,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) viewModel.selectTab(Tab.CONNECT)
+                        }
+                    }
+                    viewModel.onNoticeShown()
+                }
 
                 val pairing by PairingStateHolder.state.collectAsStateWithLifecycle()
                 var notifications by remember { mutableStateOf(pairingNotificationState()) }
@@ -165,7 +190,9 @@ class MainActivity : ComponentActivity() {
                             modifier = modifier,
                             actions = SwitchActions(
                                 onPasskeyChosen = viewModel::onPasskeyChosen,
+                                onPasskeyNoneChosen = viewModel::onPasskeyNoneChosen,
                                 onAutofillChosen = viewModel::onAutofillChosen,
+                                onAutofillNoneChosen = viewModel::onAutofillNoneChosen,
                                 onUnifyChosen = viewModel::onUnifyChosen,
                                 onUndo = viewModel::onUndoClicked,
                                 onRestore = viewModel::onRestoreClicked,

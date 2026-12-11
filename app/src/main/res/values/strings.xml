@@ -34,22 +34,37 @@
     <string name="connect_first">请先连接</string>
     <string name="connect_first_hint">请先到连接页连接</string>
     <string name="action_go_connect">去连接</string>
+    <string name="notice_refresh_failed">刷新失败，下面仍是上次读到的值。</string>
+    <string name="notice_connect_first">请先连接</string>
     <string name="current_unknown">尚未读取</string>
     <string name="read_current">查看当前设置</string>
     <string name="action_refresh">刷新</string>
-    <string name="current_autofill">密码填充：%s</string>
-    <string name="current_read_at">以上是 %s 读到的值。之后在别处做的改动，点「刷新」才会显示。</string>
-    <string name="value_unset">未设置</string>
+    <string name="current_read_at">%s 读取 · 下拉可刷新</string>
+    <string name="value_unset">无</string>
+    <string name="value_follow_passkey">跟随通行密钥提供方</string>
     <string name="passkey_supported">支持通行密钥</string>
     <string name="passkey_not_supported">不支持通行密钥</string>
     <string name="passkey_unknown">未知</string>
     <string name="provider_system_tag">系统自带</string>
     <string name="label_passkey">通行密钥提供方</string>
     <string name="label_autofill">密码填充服务</string>
+    <!-- 切换页两块的副标题 -->
+    <string name="section_installed_count">已安装 %d 个</string>
+    <string name="section_none_installed">未发现已安装的服务</string>
+    <string name="section_other_enabled">另外还启用了 %d 个</string>
+    <string name="section_summary_join">%1$s · %2$s</string>
+    <!-- 切换页操作行：标题和说明 -->
+    <string name="entry_change_passkey">更换通行密钥提供方</string>
+    <string name="entry_change_autofill">更换密码填充服务</string>
     <string name="entry_unify">统一为一个应用</string>
+    <string name="entry_unify_desc">通行密钥和密码填充用同一个 App</string>
     <string name="entry_undo">撤销上一次改动</string>
+    <string name="entry_undo_desc">把上一次改动涉及的项改回去</string>
+    <string name="entry_recheck_desc">读取现在的值，核对上次没核对完的操作</string>
     <string name="entry_restore">恢复到使用本 App 之前的设置</string>
+    <string name="entry_restore_desc">把三项设置改回第一次改动之前</string>
     <string name="entry_open_system_settings">打开系统设置</string>
+    <string name="entry_open_system_settings_desc">在系统里管理通行密钥和密码填充</string>
     <string name="action_copy_diagnostics">复制诊断信息</string>
     <string name="action_feedback">反馈问题</string>
     <string name="feedback_coolapk">酷安</string>
@@ -59,6 +74,8 @@
 
     <!-- 底部面板 -->
     <string name="current_in_use">当前在用</string>
+    <string name="passkey_none_desc">只取消首选，已启用的其他提供方不受影响</string>
+    <string name="autofill_none_desc">不使用密码填充服务</string>
     <string name="unify_empty">没有同时提供通行密钥和密码填充的应用</string>
     <string name="unify_choose_passkey">选择通行密钥服务</string>
     <string name="unify_choose_autofill">选择密码填充服务</string>
@@ -72,11 +89,15 @@
     <string name="restore_backup_time">备份时间：%s</string>
     <string name="restore_changed_hint">刚才读到的值已变化，请重新确认</string>
     <string name="restore_value_change">%1$s → %2$s</string>
+    <!-- 显示名相同、原始值不同时附上原始形式 -->
+    <string name="value_with_raw">%1$s（%2$s）</string>
+    <string name="raw_unset">未设置</string>
+    <string name="raw_empty">空值</string>
     <string name="restore_unchanged">不变</string>
     <string name="action_restore_confirm">恢复</string>
 
     <!-- 结果 -->
-    <string name="result_change_verified">已保存并核对。请到要用的 App 里试一下。</string>
+    <string name="result_change_verified">已保存并核对。</string>
     <string name="action_undo">撤销</string>
     <string name="result_switch_failed">切换失败</string>
     <string name="result_undo_failed">撤销失败</string>
@@ -103,10 +124,12 @@
     <string name="recheck_hint">请重新连接后点「重新核对」</string>
     <string name="mismatch_blocked">上一次操作没有完成核对，这次的修改没有执行。</string>
     <string name="mismatch_unverified">无法核对：读回的值和想改成的不一致。</string>
+    <string name="mismatch_changed_since_shown">设置在这期间有变化，下表已更新，请重新选择。</string>
     <string name="mismatch_col_before">这次操作之前的值</string>
     <string name="mismatch_col_wanted">想改成的值</string>
     <string name="mismatch_col_actual">现在的实际值</string>
     <string name="value_unknown">不知道</string>
+    <string name="mismatch_not_in_scope">这次没改，恢复时不动</string>
     <string name="action_revert_pending">恢复到这次操作之前</string>
     <string name="action_retry_revert">再试一次</string>
     <string name="action_accept_current">接受当前配置</string>
@@ -116,7 +139,7 @@
     <string name="cleanup_hint">用完可以关闭无线调试和开发者选项，已保存的设置不受影响</string>
     <string name="action_go_close">去关闭</string>
     <string name="target_unavailable">刚才选的管理器已经不可用（可能被卸载或停用），没有做任何修改。请重新选择。</string>
-    <string name="no_backup">没有找到切换前的备份（可能卸载过本 App 或清除过数据）。可以在「通行密钥提供方」里选回系统自带的管理器。</string>
+    <string name="no_backup">没有找到切换前的备份（可能卸载过本 App 或清除过数据）。可以在「更换通行密钥提供方」里选回系统自带的管理器。</string>
 
     <!-- 无线调试时间线：六步标题 -->
     <string name="timeline_dev_options">开发者选项已打开</string>

@@ -92,6 +92,8 @@ class ProviderRepository(context: Context) : ProviderSource {
         null
     }
 
+    override fun credentialAutofillService(): ComponentId? = frameworkDefaultAutofill()
+
     private fun frameworkDefaultAutofill(): ComponentId? = try {
         val res = Resources.getSystem()
         val id = res.getIdentifier("config_defaultCredentialManagerAutofillService", "string", "android")

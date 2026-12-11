@@ -45,6 +45,15 @@ enum class UserAction { READ, PASSKEY, AUTOFILL, UNIFY, UNDO, RESTORE, RECHECK, 
 
 enum class Tab { CONNECT, SWITCH }
 
+/** 一次性提示，显示后必须调用 [MainViewModel.onNoticeShown] 清掉。 */
+enum class Notice {
+    // 仅用于不一致、等用户选择时，说明显示的不是刚读到的值
+    REFRESH_FAILED,
+
+    // 仅用于不一致、等用户选择时
+    CONNECT_FIRST,
+}
+
 data class MainUiState(
     val tab: Tab = Tab.CONNECT,
     val connection: ConnectionState = ConnectionState.Disconnected,
@@ -59,6 +68,8 @@ data class MainUiState(
     val connectFailures: Int = 0,
     val providers: List<ProviderEntry> = emptyList(),
     val autofillServices: List<ProviderEntry> = emptyList(),
+    // 密码填充指向它时显示为「跟随通行密钥提供方」
+    val credmanAutofill: ComponentId? = null,
     val unifyCandidates: List<UnifyCandidate> = emptyList(),
     // null 表示还没读到过；断开后不清空
     val current: CredentialSnapshot? = null,
@@ -66,6 +77,9 @@ data class MainUiState(
     val hasPending: Boolean = false,
     val hasUndo: Boolean = false,
     val busy: Boolean = false,
+    // 只算用户手动发起的读取
+    val refreshing: Boolean = false,
+    val notice: Notice? = null,
     val result: OperationResult? = null,
     val resultAction: UserAction? = null,
     val restorePreview: RestorePreview? = null,
@@ -117,6 +131,9 @@ class MainViewModel(
 
     // Shizuku 的 binder 可能晚到，窗口开着时补做一次静默连接；用户有任何操作就关上，不再替用户连接。只在主线程读写
     private var startupWindowOpen = true
+
+    // VM 在 Activity 启动过程中创建，所以初值为 true；只在主线程读写
+    private var inForeground = true
 
     init {
         refreshProviders()
@@ -195,23 +212,38 @@ class MainViewModel(
         connect(ChannelKind.WIRELESS_DEBUGGING, port)
     }
 
-    fun onForeground() = session.onForeground()
+    fun onForeground() {
+        inForeground = true
+        session.onForeground()
+    }
 
-    fun onBackground() = session.onBackground()
+    fun onBackground() {
+        inForeground = false
+        session.onBackground()
+    }
 
     fun refreshProviders() {
         val list = providers.providers()
         val autofill = providers.autofillServices()
+        val credman = providers.credentialAutofillService()
         val candidates = unifyCandidates(list, autofill, providers::labelOf)
         val persisted = store.load()
         update {
-            it.copy(providers = list, autofillServices = autofill, unifyCandidates = candidates).synced(persisted)
+            it.copy(
+                providers = list, autofillServices = autofill, credmanAutofill = credman, unifyCandidates = candidates,
+            ).synced(persisted)
         }
     }
 
     fun onPasskeyChosen(target: ComponentId) = perform(Request(UserAction.PASSKEY, ChangeTarget(passkey = target)))
 
     fun onAutofillChosen(target: ComponentId) = perform(Request(UserAction.AUTOFILL, ChangeTarget(autofill = target)))
+
+    /** 只取消首选，不动已启用列表。 */
+    fun onPasskeyNoneChosen() = perform(Request(UserAction.PASSKEY, ChangeTarget(clearPrimary = true)))
+
+    /** 删除密码填充设置项。 */
+    fun onAutofillNoneChosen() = perform(Request(UserAction.AUTOFILL, ChangeTarget(clearAutofill = true)))
 
     /** 两项作为一次改动，一起核对、一起撤销。 */
     fun onUnifyChosen(passkey: ComponentId, autofill: ComponentId) =
@@ -243,7 +275,11 @@ class MainViewModel(
         update { it.copy(restorePreview = null, restorePreviewChanged = false) }
     }
 
-    fun onRevertPendingClicked() = perform(Request(UserAction.REVERT))
+    /** 带上用户在差异表里看到的值，期间设置变了则不写入。 */
+    fun onRevertPendingClicked() {
+        val mismatch = state.value.result as? OperationResult.Mismatch ?: return
+        perform(Request(UserAction.REVERT, previewed = mismatch.conflict.actual))
+    }
 
     /** 只动本机存储，不需要连接。 */
     fun onAcceptPendingClicked() {
@@ -257,7 +293,11 @@ class MainViewModel(
 
     fun onRecheckClicked() = perform(Request(UserAction.RECHECK))
 
-    fun onReadCurrentClicked() = perform(Request(UserAction.READ))
+    /** 同时刷新已安装列表；有操作进行中则整个跳过，否则会读到未收尾的记录，让「撤销」中途闪一下。 */
+    fun onReadCurrentClicked() {
+        if (!state.value.busy) refreshProviders()
+        perform(Request(UserAction.READ))
+    }
 
     fun diagnosticsText(device: DeviceInfo, zone: ZoneId): String = DiagnosticsReport.format(
         device = device,
@@ -304,7 +344,7 @@ class MainViewModel(
 
     // 还要求从没连上也没断开过：断开过就按会话自己的重连规则走
     private fun inStartupWindow(): Boolean =
-        startupWindowOpen &&
+        inForeground && startupWindowOpen &&
             session.state.value == ConnectionState.Disconnected &&
             session.lastConnectedKind == null &&
             session.lastDisconnect == null &&
@@ -376,7 +416,8 @@ class MainViewModel(
         if (!auto) startupWindowOpen = false
         if (state.value.busy) return
         inFlight = request.action
-        update { it.copy(busy = true) }
+        val manualRead = request.action == UserAction.READ && !auto
+        update { it.copy(busy = true, refreshing = manualRead) }
         viewModelScope.launch {
             try {
                 val outcome = if (session.ensureConnected()) session.use { runOperation(request, it) } else null
@@ -385,10 +426,12 @@ class MainViewModel(
                 report(request, outcome, auto, lost)
             } finally {
                 inFlight = null
-                update { it.copy(busy = false) }
+                update { it.copy(busy = false, refreshing = false) }
             }
         }
     }
+
+    fun onNoticeShown() = update { it.copy(notice = null) }
 
     private suspend fun runOperation(request: Request, settings: PrivilegedSettings): Outcome {
         var snapshot: CredentialSnapshot? = null
@@ -406,7 +449,7 @@ class MainViewModel(
                     if (previewed == null) switcher.previewRestore() else switcher.restore(previewed)
                 }
                 UserAction.RECHECK -> switcher.recheck()
-                UserAction.REVERT -> switcher.revertPending()
+                UserAction.REVERT -> switcher.revertPending(requireNotNull(request.previewed))
                 UserAction.ACCEPT -> error("accept does not use the channel")
             }
         } catch (e: CancellationException) {
@@ -455,16 +498,34 @@ class MainViewModel(
         val restoring = request.action == UserAction.RESTORE
         val persisted = store.load()
         update { state ->
+            // 差异表要跟着新读到的值更新：「恢复到这次操作之前」对照的就是这份值
+            val mismatch = state.result as? OperationResult.Mismatch
+            // 撤回但没连上时什么都没做，不一致的结论和两个选择仍然有效
+            val awaitingChoice = (request.action == UserAction.READ ||
+                (request.action == UserAction.REVERT && result == OperationResult.NotConnected)) &&
+                persisted.pending != null && mismatch != null
+            val kept = if (awaitingChoice && snapshot != null) {
+                mismatch.copy(conflict = mismatch.conflict.copy(actual = snapshot))
+            } else {
+                state.result
+            }
             val refreshed = state.copy(
                 current = snapshot ?: state.current,
                 currentReadAtMillis = if (snapshot != null) clock() else state.currentReadAtMillis,
+                result = kept,
             ).synced(persisted)
             when {
                 // 自动读取成功时保留已有结果，只清掉过时的「请先连接」
                 auto && result == null && state.result != OperationResult.NotConnected -> refreshed
-                // 刷新不能丢掉结果条上的两个选择；没读到时不一致的结论仍然有效
-                request.action == UserAction.READ && persisted.pending != null && state.result is OperationResult.Mismatch ->
-                    refreshed
+                // 刷新不能丢掉结果条上的两个选择；手动刷新没读到时另给提示，免得用户以为值是刚读到的
+                awaitingChoice -> refreshed.copy(
+                    notice = when {
+                        auto -> state.notice
+                        result is OperationResult.Failed -> Notice.REFRESH_FAILED
+                        result == OperationResult.NotConnected -> Notice.CONNECT_FIRST
+                        else -> state.notice
+                    },
+                )
                 // 结论由确认框给出，旧结果不再适用
                 result is OperationResult.ConfirmRestore -> refreshed.copy(
                     result = null,

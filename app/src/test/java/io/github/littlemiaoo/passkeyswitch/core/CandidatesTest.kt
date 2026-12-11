@@ -10,8 +10,23 @@ class CandidatesTest {
     private val gmsAutofill = ComponentId("com.google.android.gms", "com.google.android.gms.autofill.service.AutofillService")
     private val kpAutofill2 = ComponentId("com.kunzisoft.keepass.libre", "com.kunzisoft.keepass.OtherAutofill")
 
-    private fun entry(component: ComponentId, name: String = component.className) =
-        ProviderEntry(component, name, isSystem = false)
+    private val kpProvider2 = ComponentId("com.kunzisoft.keepass.libre", "com.kunzisoft.keepass.OtherProvider")
+
+    private fun entry(component: ComponentId, name: String = component.className, passkey: PasskeySupport = PasskeySupport.UNKNOWN) =
+        ProviderEntry(component, name, isSystem = false, passkey = passkey)
+
+    @Test fun unifySkipsProvidersThatDoNotSupportPasskeys() {
+        val pwOnly = ComponentId("pw.only", "pw.only.Cred"); val pwOnlyAf = ComponentId("pw.only", "pw.only.Af")
+        val result = unifyCandidates(
+            providers = listOf(entry(pwOnly, passkey = PasskeySupport.NOT_SUPPORTED),
+                entry(kpProvider, passkey = PasskeySupport.SUPPORTED), entry(kpProvider2, passkey = PasskeySupport.NOT_SUPPORTED),
+                entry(gmsProvider)),   // UNKNOWN
+            autofill = listOf(entry(pwOnlyAf), entry(kpAutofill), entry(gmsAutofill)),
+            labelOf = { null },
+        )
+        assertEquals(setOf(kpProvider.packageName, gmsProvider.packageName), result.map { it.packageName }.toSet())
+        assertEquals(listOf(kpProvider), result.first { it.packageName == kpProvider.packageName }.providers.map { it.component })
+    }
 
     @Test
     fun passkeySupportAcceptsBothSpellings() {

@@ -27,8 +27,15 @@ sealed interface OperationResult {
     /** 写入后读不回来；待核对记录保留。 */
     data class Unverifiable(val record: ChangeRecord) : OperationResult
 
-    /** 读回与预期不一致，记录保留等用户选择；[blockedNewChange] 为真表示新改动因上一条记录不一致而没有开始。 */
-    data class Mismatch(val conflict: Conflict, val blockedNewChange: Boolean) : OperationResult
+    /**
+     * 读回与预期不一致，记录保留等用户选择；[blockedNewChange] 为真表示新改动因上一条记录不一致而没有开始。
+     * [changedSinceShown] 为真表示设置已和用户看到的差异不同，没有写入。
+     */
+    data class Mismatch(
+        val conflict: Conflict,
+        val blockedNewChange: Boolean,
+        val changedSinceShown: Boolean = false,
+    ) : OperationResult
     data object NoBackup : OperationResult
 
     /** 已与备份一致：没有写入，备份和撤销记录已清除。 */
@@ -71,10 +78,27 @@ class CredentialSwitcher(
         return finish(writeAndVerify(record, current))
     }
 
-    /** 只撤销最近一次改动，撤销本身不能再撤销。 */
+    /**
+     * 只撤销最近一次改动，撤销本身不能再撤销。
+     * 最近一次改动没核对完且已不在时，不会越过它去撤更早的改动，而是在一次提交里清除两条记录，
+     * 返回 [OperationResult.ChangedElsewhere]。
+     */
     suspend fun undo(): OperationResult {
         log.record("开始撤销")
         val current = readOrFail() ?: return finish(lastReadFailure())
+        val unsettled = store.load()
+        val unfinished = unsettled.pending?.takeIf { it.supersedesUndo }
+        if (unfinished != null && unsettled.undo != null &&
+            !unfinished.reachedAfter(current) && unfinished.stillBefore(current)
+        ) {
+            log.record("上一次操作（${unfinished.kind}）已不在（没写进去或已在别处改回），清除记录；不撤更早的改动，更早的撤销记录一并作废")
+            val cleared = unsettled.withoutPending(unfinished, nothingChanged = true)
+            if (!store.commit(cleared)) {
+                log.record("清除上一次操作的记录和撤销记录失败（写入存储失败）")
+                return finish(OperationResult.Failed(SETTLE_NOT_PERSISTED, RollbackResult.NotNeeded))
+            }
+            return finish(OperationResult.ChangedElsewhere(current))
+        }
         settle(current)?.let { return finish(it) }
         val state = store.load()
         val undo = state.undo ?: return finish(OperationResult.NothingToUndo)
@@ -117,10 +141,11 @@ class CredentialSwitcher(
     }
 
     /**
-     * 恢复到待核对操作之前，原有撤销记录不动；缺少操作前的值时返回 Failed，不写入。
-     * 记录本身是没完成的撤回时，继续写向原操作之前的值，不撤回这次撤回。
+     * 恢复到待核对操作之前，只写回它写过的项。
+     * [shown] 是用户在差异表里看到的值；记录涉及的项已变化时不写入，返回新的差异供重新选择。
+     * 被撤回的是用户改动时，更早的撤销记录在撤回开始时就作废，不等撤回完成。
      */
-    suspend fun revertPending(): OperationResult {
+    suspend fun revertPending(shown: CredentialSnapshot): OperationResult {
         log.record("开始恢复到这次操作之前")
         val pending = store.load().pending ?: return finish(OperationResult.NothingToCheck)
         if (!pending.canRevert) {
@@ -128,6 +153,13 @@ class CredentialSwitcher(
             return finish(OperationResult.Failed(CANNOT_REVERT, RollbackResult.NotNeeded))
         }
         val current = readOrFail() ?: return finish(lastReadFailure())
+        // 只比较差异表列出的项；其余项撤回不碰，变了也不影响
+        if (pending.changes.any { current[it.key] != shown[it.key] }) {
+            log.record("看到差异之后设置有变化，没有写入，请重新选择")
+            return finish(
+                OperationResult.Mismatch(Conflict(pending, current), blockedNewChange = false, changedSinceShown = true),
+            )
+        }
         // 不调用 settle()：它要处理的正是这条记录。
         // createdBackup 不能照搬撤销记录上的值：那说的是更早那次改动，撤回后系统仍处于那次改动之后，备份还要用
         val record = if (pending.kind == ChangeKind.REVERT) {
@@ -135,11 +167,16 @@ class CredentialSwitcher(
         } else {
             planBackTo(current, pending, ChangeKind.REVERT).copy(createdBackup = pending.dropsBackupIfNothingChanged)
         }
+        val dropUndo = pending.supersedesUndo
         if (record.writes.isEmpty()) {
-            commitOrLog(finalized(store.load(), record, current), "清除操作记录")
+            val state = store.load()
+            val done = finalized(state, record, current)
+            if (commitOrLog(if (dropUndo) done.copy(undo = null) else done, "清除操作记录") && dropUndo && state.undo != null) {
+                log.record(UNDO_DROPPED)
+            }
             return finish(OperationResult.Verified(ChangeKind.REVERT, current))
         }
-        return finish(writeAndVerify(record, current))
+        return finish(writeAndVerify(record, current, dropUndo))
     }
 
     suspend fun recheck(): OperationResult {
@@ -159,8 +196,12 @@ class CredentialSwitcher(
             }
             // 撤回记录除外：一项都没写进去时，系统仍停在原操作写了一半的状态
             pending.stillBefore(current) && pending.kind != ChangeKind.REVERT -> {
-                log.record("上一次操作（${pending.kind}）实际没有写进去，清除记录")
-                state.withoutPending(pending, nothingChanged = true)
+                val cleared = state.withoutPending(pending, nothingChanged = true)
+                log.record(
+                    "上一次操作（${pending.kind}）已不在（没写进去或已在别处改回），清除记录" +
+                        if (state.undo != null && cleared.undo == null) "；更早的撤销记录一并作废" else "",
+                )
+                cleared
             }
             else -> {
                 // 可能只写了一部分，或在别处被改过，不能丢掉这条记录
@@ -189,15 +230,21 @@ class CredentialSwitcher(
         return OperationResult.ConfirmRestore(preview, changedSincePreview)
     }
 
-    private suspend fun writeAndVerify(planned: ChangeRecord, current: CredentialSnapshot): OperationResult {
+    private suspend fun writeAndVerify(
+        planned: ChangeRecord,
+        current: CredentialSnapshot,
+        dropUndo: Boolean = false,
+    ): OperationResult {
         val state = store.load()
         // 连续改动时，备份始终是第一次改动前的值
         val createsBackup = state.backup == null && planned.kind.isUserChange
         val record = if (createsBackup) planned.copy(createdBackup = true) else planned
         val backup = if (createsBackup) Backup(current, clock()) else state.backup
+        val undo = if (dropUndo) null else state.undo
         // 写入前先落盘，中途被打断才能回来核对；备份和操作记录必须一次提交，避免只留下备份
-        if (!store.commit(state.copy(backup = backup, pending = record))) return notPersisted()
+        if (!store.commit(state.copy(backup = backup, pending = record, undo = undo))) return notPersisted()
         if (createsBackup) log.record("已备份改动前的值")
+        if (state.undo != null && undo == null) log.record(UNDO_DROPPED)
         writeAll(record)?.let { failed ->
             // 只有确认已回滚才退回存储状态，否则保留记录供重新核对
             if (failed.rollback == RollbackResult.Succeeded) commitOrLog(state, "清除操作记录")
@@ -332,8 +379,10 @@ class CredentialSwitcher(
     }
 
     // 提交失败只记日志：存储保持原样，记录和入口都还在，下次操作会再处理
-    private fun commitOrLog(state: PersistedState, what: String) {
-        if (!store.commit(state)) log.record("${what}失败（写入存储失败）")
+    private fun commitOrLog(state: PersistedState, what: String): Boolean {
+        val persisted = store.commit(state)
+        if (!persisted) log.record("${what}失败（写入存储失败）")
+        return persisted
     }
 
     private fun finish(result: OperationResult): OperationResult {
@@ -344,7 +393,9 @@ class CredentialSwitcher(
                 is OperationResult.Failed -> "失败（${result.cause}）；撤回：${result.rollback.describe()}"
                 is OperationResult.Unverifiable -> "无法核对（读不回）"
                 is OperationResult.Mismatch ->
-                    "不一致（${result.conflict.record.kind}）" + if (result.blockedNewChange) "，没有做新的修改" else ""
+                    "不一致（${result.conflict.record.kind}）" +
+                        (if (result.blockedNewChange) "，没有做新的修改" else "") +
+                        (if (result.changedSinceShown) "，看到差异之后设置有变化，没有写入" else "")
                 OperationResult.NoBackup -> "没有备份"
                 OperationResult.AlreadyRestored -> "已经是备份的值，已清除备份"
                 OperationResult.NothingToCheck -> "没有待核对的操作"
@@ -369,7 +420,9 @@ class CredentialSwitcher(
 
     private fun ChangeTarget.describe(): String = listOfNotNull(
         passkey?.let { "通行密钥 ${it.flatten()}" },
+        "通行密钥 无（取消首选）".takeIf { clearPrimary },
         autofill?.let { "密码填充 ${it.flatten()}" },
+        "密码填充 无".takeIf { clearAutofill },
     ).joinToString("，")
 
     private fun Exception.summary(): String = "${javaClass.simpleName}: ${message.orEmpty()}"
@@ -377,6 +430,7 @@ class CredentialSwitcher(
     private companion object {
         const val SETTLE_NOT_PERSISTED = "无法保存上一次操作的核对结果，没有做新的修改。请检查存储空间后重试。"
         const val CANNOT_REVERT = "这条记录没有操作之前的值，无法恢复到操作之前"
+        const val UNDO_DROPPED = "撤回的是没核对通过的改动，更早的撤销记录一并作废"
     }
 }
 
@@ -393,19 +447,23 @@ fun acceptPendingChange(store: StateStore, log: DiagnosticsLog, actual: Credenti
     val accepted = state.withoutPending(pending, nothingChanged = pending.stillBefore(actual))
     val persisted = store.commit(accepted)
     val droppedBackup = state.backup != null && accepted.backup == null
+    val droppedUndo = state.undo != null && accepted.undo == null
     log.record(
         "接受当前配置（${pending.kind}）：" + when {
             !persisted -> "清除操作记录失败（写入存储失败）"
             droppedBackup -> "已清除操作记录和这次新建的备份"
             else -> "已清除操作记录"
-        },
+        } + if (persisted && droppedUndo) "；更早的撤销记录一并作废" else "",
     )
     return persisted
 }
 
-// 没有生效的操作新建的备份要一起清除，否则以后会被当成使用本 App 之前的设置
-private fun PersistedState.withoutPending(record: ChangeRecord, nothingChanged: Boolean): PersistedState =
-    copy(pending = null, backup = if (nothingChanged && record.dropsBackupIfNothingChanged) null else backup)
+// 旧撤销记录必须与待核对记录在同一次提交里作废，否则「撤销上一次改动」会越过它去改更早的项
+private fun PersistedState.withoutPending(record: ChangeRecord, nothingChanged: Boolean): PersistedState = copy(
+    pending = null,
+    backup = if (nothingChanged && record.dropsBackupIfNothingChanged) null else backup,
+    undo = if (record.supersedesUndo) null else undo,
+)
 
 // 不能用 planBackTo：它会把原操作写了一半的值写回去
 private fun planRevertRetry(current: CredentialSnapshot, revert: ChangeRecord): ChangeRecord = ChangeRecord(

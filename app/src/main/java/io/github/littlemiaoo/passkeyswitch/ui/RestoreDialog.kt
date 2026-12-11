@@ -95,7 +95,7 @@ fun RestoreDialog(
 
 @Composable
 private fun RestoreRow(row: DiffRow, names: SettingNames) {
-    val current = names.of(row.key, row.current)
+    val (current, target) = sideBySideNames(names, row.key, row.current, row.target, row.changes)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             keyLabel(row.key),
@@ -104,7 +104,7 @@ private fun RestoreRow(row: DiffRow, names: SettingNames) {
         )
         if (row.changes) {
             Text(
-                stringResource(R.string.restore_value_change, current, names.of(row.key, row.target)),
+                stringResource(R.string.restore_value_change, current, target),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Bold,
             )

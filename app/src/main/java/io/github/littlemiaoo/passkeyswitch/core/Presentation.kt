@@ -24,6 +24,9 @@ interface ProviderSource {
 
     /** 同一应用有多个服务时各占一项；结果里的 passkey 字段没有意义。 */
     fun autofillServices(): List<ProviderEntry>
+
+    /** 系统 CredentialManager 的密码填充服务；没有配置时返回 null。 */
+    fun credentialAutofillService(): ComponentId?
     fun labelOf(packageName: String): String?
 }
 
@@ -34,13 +37,13 @@ data class UnifyCandidate(
     val autofill: List<ProviderEntry>,
 )
 
-/** 只列同时提供两类服务的应用。 */
+/** 只列同时提供两类服务的应用；明确不支持通行密钥的服务不算，支持情况未知的保留。 */
 fun unifyCandidates(
     providers: List<ProviderEntry>,
     autofill: List<ProviderEntry>,
     labelOf: (String) -> String?,
 ): List<UnifyCandidate> {
-    val providersByPackage = providers.groupBy { it.component.packageName }
+    val providersByPackage = providers.filter { it.passkey != PasskeySupport.NOT_SUPPORTED }.groupBy { it.component.packageName }
     val autofillByPackage = autofill.groupBy { it.component.packageName }
     return providersByPackage.keys.filter { it in autofillByPackage }
         .map { pkg ->

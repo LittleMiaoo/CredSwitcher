@@ -72,10 +72,10 @@ fun ChoiceSheet(sheet: SwitchSheet, state: MainUiState, actions: SwitchActions, 
                 .padding(bottom = 24.dp),
         ) {
             when (sheet) {
-                SwitchSheet.PASSKEY -> PasskeySheet(state, enabled) { entry ->
+                SwitchSheet.PASSKEY -> PasskeySheet(state, enabled, onNone = { closeAfter(actions.onPasskeyNoneChosen) }) { entry ->
                     closeAfter { actions.onPasskeyChosen(entry.component) }
                 }
-                SwitchSheet.AUTOFILL -> AutofillSheet(state, enabled) { entry ->
+                SwitchSheet.AUTOFILL -> AutofillSheet(state, enabled, onNone = { closeAfter(actions.onAutofillNoneChosen) }) { entry ->
                     closeAfter { actions.onAutofillChosen(entry.component) }
                 }
                 SwitchSheet.UNIFY -> UnifySheet(state, enabled) { passkey, autofill ->
@@ -87,9 +87,17 @@ fun ChoiceSheet(sheet: SwitchSheet, state: MainUiState, actions: SwitchActions, 
 }
 
 @Composable
-private fun PasskeySheet(state: MainUiState, enabled: Boolean, onChosen: (ProviderEntry) -> Unit) {
+private fun PasskeySheet(state: MainUiState, enabled: Boolean, onNone: () -> Unit, onChosen: (ProviderEntry) -> Unit) {
     SheetTitle(stringResource(R.string.label_passkey))
     Column(Modifier.selectableGroup()) {
+        SheetItem(
+            icon = R.drawable.ic_key,
+            title = stringResource(R.string.value_unset),
+            subtitle = stringResource(R.string.passkey_none_desc),
+            selected = state.current?.primary?.let(::isNone) == true,
+            enabled = enabled,
+            onClick = onNone,
+        )
         state.providers.forEach { entry ->
             SheetItem(
                 packageName = entry.component.packageName,
@@ -113,9 +121,17 @@ private fun PasskeySheet(state: MainUiState, enabled: Boolean, onChosen: (Provid
 }
 
 @Composable
-private fun AutofillSheet(state: MainUiState, enabled: Boolean, onChosen: (ProviderEntry) -> Unit) {
+private fun AutofillSheet(state: MainUiState, enabled: Boolean, onNone: () -> Unit, onChosen: (ProviderEntry) -> Unit) {
     SheetTitle(stringResource(R.string.label_autofill))
     Column(Modifier.selectableGroup()) {
+        SheetItem(
+            icon = R.drawable.ic_password,
+            title = stringResource(R.string.value_unset),
+            subtitle = stringResource(R.string.autofill_none_desc),
+            selected = state.current?.autofill?.let(::isNone) == true,
+            enabled = enabled,
+            onClick = onNone,
+        )
         state.autofillServices.forEach { entry ->
             SheetItem(
                 packageName = entry.component.packageName,
@@ -153,6 +169,7 @@ private fun UnifySheet(
     }
     Column(Modifier.selectableGroup()) {
         state.unifyCandidates.forEach { app ->
+            val tag = unifyRowTag(app)
             SheetItem(
                 packageName = app.packageName,
                 title = app.appLabel,
@@ -160,6 +177,7 @@ private fun UnifySheet(
                 selected = state.current?.let { app.isCurrent(it) } == true,
                 enabled = enabled,
                 onClick = { chosen = app },
+                tags = if (tag == null) null else ({ PasskeyTag(tag) }),
             )
         }
     }
@@ -183,7 +201,9 @@ private fun UnifyConfirm(
         Text(candidate.appLabel, style = MaterialTheme.typography.titleLarge)
     }
     if (candidate.providers.size > 1) {
-        ComponentChoice(stringResource(R.string.unify_choose_passkey), candidate.providers, passkey) { passkey = it }
+        ComponentChoice(stringResource(R.string.unify_choose_passkey), candidate.providers, passkey, passkeyTags = true) {
+            passkey = it
+        }
     }
     if (candidate.autofill.size > 1) {
         ComponentChoice(stringResource(R.string.unify_choose_autofill), candidate.autofill, autofill) { autofill = it }
@@ -223,6 +243,7 @@ private fun ComponentChoice(
     title: String,
     entries: List<ProviderEntry>,
     selected: ProviderEntry?,
+    passkeyTags: Boolean = false,
     onSelect: (ProviderEntry) -> Unit,
 ) {
     Text(
@@ -248,6 +269,10 @@ private fun ComponentChoice(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (passkeyTags) {
+                        Spacer(Modifier.height(4.dp))
+                        PasskeyTag(entry.passkey)
+                    }
                 }
             }
         }
@@ -276,14 +301,16 @@ private fun SheetTitle(text: String) {
     )
 }
 
+// icon 非空时代替应用图标，用于没有应用的「无」
 @Composable
 private fun SheetItem(
-    packageName: String,
     title: String,
     subtitle: String,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    packageName: String? = null,
+    icon: Int? = null,
     tags: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -295,7 +322,7 @@ private fun SheetItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        AppIcon(packageName)
+        if (icon != null) IconBlock(icon) else AppIcon(packageName.orEmpty())
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

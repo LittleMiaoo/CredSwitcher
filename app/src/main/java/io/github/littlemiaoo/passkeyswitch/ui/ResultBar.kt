@@ -135,13 +135,14 @@ private fun failedTitle(action: UserAction?): Int = when (action) {
     UserAction.PASSKEY, UserAction.AUTOFILL, UserAction.UNIFY, null -> R.string.result_switch_failed
 }
 
-// 实际值取自这条不一致的结果，不随之后的刷新变化
 @Composable
 private fun MismatchContent(result: OperationResult.Mismatch, names: SettingNames, busy: Boolean, actions: SwitchActions) {
-    Text(
-        stringResource(if (result.blockedNewChange) R.string.mismatch_blocked else R.string.mismatch_unverified),
-        fontWeight = FontWeight.SemiBold,
-    )
+    val title = when {
+        result.changedSinceShown -> R.string.mismatch_changed_since_shown
+        result.blockedNewChange -> R.string.mismatch_blocked
+        else -> R.string.mismatch_unverified
+    }
+    Text(stringResource(title), fontWeight = FontWeight.SemiBold)
     MismatchTable(result.conflict, names)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (result.conflict.record.canRevert) {
@@ -168,9 +169,11 @@ private fun MismatchContent(result: OperationResult.Mismatch, names: SettingName
     }
 }
 
+// 恢复时不动的行不列旧值，免得用户以为恢复后会变回它
 @Composable
 private fun MismatchTable(conflict: Conflict, names: SettingNames) {
     val unknown = stringResource(R.string.value_unknown)
+    val notInScope = stringResource(R.string.mismatch_not_in_scope)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(R.string.mismatch_col_before, R.string.mismatch_col_wanted, R.string.mismatch_col_actual).forEach {
@@ -179,12 +182,20 @@ private fun MismatchTable(conflict: Conflict, names: SettingNames) {
         }
         conflict.record.changes.forEach { change ->
             val actual = conflict.actual[change.key]
+            val emphasized = !matches(actual, change.after, change.match)
+            val (wanted, shown) = sideBySideNames(names, change.key, change.after, actual, emphasized)
             Column {
                 Text(keyLabel(change.key), style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Cell(change.before?.let { names.of(change.key, it) } ?: unknown)
-                    Cell(names.of(change.key, change.after))
-                    Cell(names.of(change.key, actual), emphasized = !matches(actual, change.after, change.match))
+                    Cell(
+                        if (inRevertScope(conflict.record, change)) {
+                            change.before?.let { names.of(change.key, it) } ?: unknown
+                        } else {
+                            notInScope
+                        },
+                    )
+                    Cell(wanted)
+                    Cell(shown, emphasized = emphasized)
                 }
             }
         }
