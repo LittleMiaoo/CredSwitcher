@@ -17,6 +17,11 @@
         <intent>
             <action android:name="android.service.autofill.AutofillService" />
         </intent>
+        <!-- 按服务声明只能匹配已导出的服务；1Password 等的服务是 exported=false，要靠桌面图标入口才可见 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- 判断系统有没有通行密钥设置入口 -->
         <intent>
             <action android:name="android.settings.CREDENTIAL_PROVIDER" />
