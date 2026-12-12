@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+// 签名信息不入库；没有 keystore.properties 时 release 照常构建，只是不签名
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use(::load)
 }
 
 android {
@@ -17,12 +25,26 @@ android {
         // 不上架 Play；取 36 可避开 Android 17 对 targetSdk ≥ 37 强制的局域网权限
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
+    }
+
+    signingConfigs {
+        if (!keystoreProperties.isEmpty) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                // keytool 默认生成的 PKCS12 密钥库里，密钥和密钥库用同一个密码
+                keyPassword = keystoreProperties.getProperty("storePassword")
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -52,6 +74,16 @@ android {
     androidResources {
         localeFilters += listOf("en", "zh-rCN")
         generateLocaleConfig = true
+    }
+}
+
+// release 的文件名带上应用名和版本号，未签名的包要能从名字看出来
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val suffix = if (keystoreProperties.isEmpty) "-unsigned" else ""
+        variant.outputs.forEach { output ->
+            output.outputFileName.set(output.versionName.map { "CredSwitcher-$it$suffix.apk" })
+        }
     }
 }
 
