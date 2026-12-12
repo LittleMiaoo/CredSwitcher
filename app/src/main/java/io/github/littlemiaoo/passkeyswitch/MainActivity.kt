@@ -9,16 +9,18 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -26,18 +28,22 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
+import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.littlemiaoo.passkeyswitch.adb.PairingService
 import io.github.littlemiaoo.passkeyswitch.adb.PairingState
 import io.github.littlemiaoo.passkeyswitch.adb.PairingStateHolder
 import io.github.littlemiaoo.passkeyswitch.core.ChannelKind
+import io.github.littlemiaoo.passkeyswitch.core.ThemePreference
 import io.github.littlemiaoo.passkeyswitch.core.WirelessInputs
 import io.github.littlemiaoo.passkeyswitch.core.isXiaomiFamily
 import io.github.littlemiaoo.passkeyswitch.shizuku.ShizukuAvailability
@@ -45,12 +51,15 @@ import io.github.littlemiaoo.passkeyswitch.system.DeviceInfoReader
 import io.github.littlemiaoo.passkeyswitch.system.FeedbackLinks
 import io.github.littlemiaoo.passkeyswitch.system.SystemIntents
 import io.github.littlemiaoo.passkeyswitch.ui.ConnectActions
+import io.github.littlemiaoo.passkeyswitch.ui.AboutPage
 import io.github.littlemiaoo.passkeyswitch.ui.ConnectPage
 import io.github.littlemiaoo.passkeyswitch.ui.MainActions
 import io.github.littlemiaoo.passkeyswitch.ui.MainScreen
 import io.github.littlemiaoo.passkeyswitch.ui.MainViewModel
 import io.github.littlemiaoo.passkeyswitch.ui.Notice
 import io.github.littlemiaoo.passkeyswitch.ui.PairingNotifications
+import io.github.littlemiaoo.passkeyswitch.ui.Screen
+import io.github.littlemiaoo.passkeyswitch.ui.SettingsPage
 import io.github.littlemiaoo.passkeyswitch.ui.SwitchActions
 import io.github.littlemiaoo.passkeyswitch.ui.SwitchPage
 import io.github.littlemiaoo.passkeyswitch.ui.Tab
@@ -73,10 +82,20 @@ class MainActivity : ComponentActivity() {
         // binder 在进程启动后才异步送达，到达或断开时都要重新读状态
         stopWatchingShizuku = ShizukuAvailability.watch { viewModel.onShizukuChanged() }
         setContent {
-            PasskeySwitchTheme {
-                val state by viewModel.state.collectAsStateWithLifecycle()
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            val dark = when (state.theme) {
+                ThemePreference.SYSTEM -> isSystemInDarkTheme()
+                ThemePreference.LIGHT -> false
+                ThemePreference.DARK -> true
+            }
+            SideEffect {
+                val bars = WindowCompat.getInsetsController(window, window.decorView)
+                bars.isAppearanceLightStatusBars = !dark
+                bars.isAppearanceLightNavigationBars = !dark
+            }
+            PasskeySwitchTheme(dark = dark) {
+                BackHandler(enabled = state.screen != Screen.MAIN, onBack = viewModel::goBack)
                 val snackbar = remember { SnackbarHostState() }
-                val scope = rememberCoroutineScope()
                 var showFeedback by remember { mutableStateOf(false) }
                 val copied = stringResource(R.string.diagnostics_copied)
                 val refreshFailed = stringResource(R.string.notice_refresh_failed)
@@ -106,9 +125,10 @@ class MainActivity : ComponentActivity() {
 
                 val pairing by PairingStateHolder.state.collectAsStateWithLifecycle()
                 var notifications by remember { mutableStateOf(pairingNotificationState()) }
+                var shizukuManager by remember { mutableStateOf(ShizukuAvailability.managerIntent(this)) }
                 val notificationPermission = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission(),
-                ) { granted ->
+                ) {
                     // 没给通知权限也启动，配对步骤会改用手动输入
                     notifications = pairingNotificationState()
                     viewModel.onWirelessInputsChanged(collectWirelessInputs())
@@ -119,6 +139,8 @@ class MainActivity : ComponentActivity() {
                 LifecycleResumeEffect(Unit) {
                     viewModel.refreshProviders()
                     viewModel.onShizukuChanged()
+                    shizukuManager = ShizukuAvailability.managerIntent(this@MainActivity)
+                    PairingService.refreshChannelName(this@MainActivity)
                     notifications = pairingNotificationState()
                     viewModel.onWirelessInputsChanged(collectWirelessInputs())
                     onPauseOrDispose { }
@@ -130,12 +152,34 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                when (state.screen) {
+                    Screen.SETTINGS -> SettingsPage(
+                        theme = state.theme,
+                        onThemeSelected = viewModel::selectTheme,
+                        onAbout = viewModel::openAbout,
+                        onBack = viewModel::goBack,
+                    )
+                    Screen.ABOUT -> AboutPage(
+                        checking = state.checkingForUpdate,
+                        result = state.updateResult,
+                        onCheck = viewModel::onCheckForUpdate,
+                        onOpenUrl = ::openUrl,
+                        onBack = viewModel::goBack,
+                    )
+                    Screen.MAIN -> Unit
+                }
+                if (state.screen != Screen.MAIN) return@PasskeySwitchTheme
+
+                // 随主界面一起取消，避免返回时再弹一次已显示的提示
+                val scope = rememberCoroutineScope()
                 val hasFeedback = FeedbackLinks.COOLAPK_URL.isNotEmpty() || FeedbackLinks.GITHUB_ISSUES_URL.isNotEmpty()
                 val hasCredentialSettings = remember {
                     SystemIntents.isCredentialSettingsAvailable(packageManager, packageName)
                 }
                 val showXiaomiTip = remember { isXiaomiFamily(Build.MANUFACTURER) }
-                val openDeveloperSettings = { open(SystemIntents.developerSettings(highlightWirelessDebugging = true)) }
+                val openDeveloperSettings: () -> Unit = {
+                    open(SystemIntents.developerSettings(highlightWirelessDebugging = true))
+                }
                 MainScreen(
                     state = state,
                     snackbar = snackbar,
@@ -143,6 +187,7 @@ class MainActivity : ComponentActivity() {
                     actions = MainActions(
                         onSelectTab = viewModel::selectTab,
                         onRefresh = viewModel::onReadCurrentClicked,
+                        onSettings = viewModel::openSettings,
                         onCopyDiagnostics = {
                             copyDiagnostics()
                             scope.launch { snackbar.showSnackbar(copied) }
@@ -162,6 +207,9 @@ class MainActivity : ComponentActivity() {
                                 onDisconnect = viewModel::onDisconnectClicked,
                                 onGoSwitch = { viewModel.selectTab(Tab.SWITCH) },
                                 onOpenDeveloperSettings = openDeveloperSettings,
+                                onOpenShizuku = shizukuManager?.let { intent ->
+                                    { viewModel.onOpenShizuku { open(intent) } }
+                                },
                                 onRetryRead = viewModel::onReadCurrentClicked,
                                 timeline = TimelineActions(
                                     onOpenDeviceInfo = { open(SystemIntents.deviceInfoSettings()) },
@@ -256,8 +304,23 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        viewModel.onBackground()
+        viewModel.onBackground(changingConfigurations = isChangingConfigurations)
         super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onShizukuLaunchStayedInForeground()
+    }
+
+    override fun onPause() {
+        viewModel.onPaused()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) viewModel.onShizukuLaunchStayedInForeground()
     }
 
     override fun onDestroy() {
@@ -294,13 +357,22 @@ class MainActivity : ComponentActivity() {
             .setPrimaryClip(ClipData.newPlainText(getString(R.string.action_copy_diagnostics), text))
     }
 
-    private fun openUrl(url: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-
-    private fun open(intent: Intent) {
-        try {
-            startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
-            // 有的系统没有对应的设置页
+    // 优先用浏览器，避免被认领该网址的其他 App 打开；有的浏览器没声明 APP_BROWSER，找不到时按普通链接再试
+    private fun openUrl(url: String) {
+        val view = Intent(Intent.ACTION_VIEW, url.toUri())
+        val browser = Intent(view).apply {
+            selector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
         }
+        if (url.startsWith("https://") && open(browser)) return
+        if (!open(view)) Toast.makeText(this, R.string.open_url_failed, Toast.LENGTH_LONG).show()
+    }
+
+    private fun open(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 }

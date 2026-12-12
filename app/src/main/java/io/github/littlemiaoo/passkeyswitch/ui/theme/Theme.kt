@@ -115,8 +115,7 @@ val LocalAppColors = staticCompositionLocalOf { LightSemanticColors }
 private const val USE_DYNAMIC_COLOR = true
 
 @Composable
-fun PasskeySwitchTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun PasskeySwitchTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val context = LocalContext.current
     // minSdk 34，动态取色（API 31+）始终可用
     val colors = when {

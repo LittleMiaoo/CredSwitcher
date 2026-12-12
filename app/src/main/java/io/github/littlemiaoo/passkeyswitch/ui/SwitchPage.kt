@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -333,7 +334,7 @@ private fun ProviderRow(
     val installedSummary = if (installedCount == 0) {
         stringResource(R.string.section_none_installed)
     } else {
-        stringResource(R.string.section_installed_count, installedCount)
+        pluralStringResource(R.plurals.section_installed_count, installedCount, installedCount)
     }
     Row(
         modifier = Modifier
@@ -396,13 +397,20 @@ private fun ProviderRow(
 @Composable
 private fun ManageOthersRow(counts: ManageOthersCounts, enabled: Boolean, onClick: () -> Unit) {
     val label = stringResource(R.string.entry_manage_others)
+    val listed = if (counts.listed > 0) {
+        pluralStringResource(R.plurals.entry_manage_others_count, counts.listed, counts.listed)
+    } else {
+        null
+    }
+    val unlisted = if (counts.unlisted > 0) {
+        pluralStringResource(R.plurals.entry_manage_others_unlisted, counts.unlisted, counts.unlisted)
+    } else {
+        null
+    }
     val summary = when {
-        counts.listed > 0 && counts.unlisted > 0 ->
-            stringResource(R.string.entry_manage_others_both, counts.listed, counts.unlisted)
-        counts.listed > 0 ->
-            stringResource(R.string.entry_manage_others_count, counts.listed)
-        counts.unlisted > 0 ->
-            stringResource(R.string.entry_manage_others_unlisted, counts.unlisted)
+        listed != null && unlisted != null -> stringResource(R.string.section_summary_join, listed, unlisted)
+        listed != null -> listed
+        unlisted != null -> unlisted
         else ->
             stringResource(R.string.entry_manage_others_none)
     }
@@ -574,8 +582,9 @@ class SettingNames(
     private val none: String,
     private val follow: String,
     private val credmanAutofill: ComponentId?,
+    private val separator: String,
 ) {
-    fun primary(value: SettingValue): String = primaryNameOf(providers, value) ?: none
+    fun primary(value: SettingValue): String = primaryNameOf(providers, value, separator) ?: none
 
     fun autofill(value: SettingValue): String =
         if (followsPasskeyProvider(value, credmanAutofill)) {
@@ -586,7 +595,7 @@ class SettingNames(
 
     fun enabled(value: SettingValue): String = value.tokens()
         .mapNotNull { displayNameOf(providers, SettingValue.Present(it)) }
-        .joinToString("、")
+        .joinToString(separator)
         .ifEmpty { none }
 
     fun of(key: CredentialKey, value: SettingValue): String = when (key) {
@@ -600,8 +609,9 @@ class SettingNames(
 fun rememberSettingNames(state: MainUiState): SettingNames {
     val none = stringResource(R.string.value_unset)
     val follow = stringResource(R.string.value_follow_passkey)
-    return remember(state.providers, state.autofillServices, state.credmanAutofill, none, follow) {
-        SettingNames(state.providers, state.autofillServices, none, follow, state.credmanAutofill)
+    val separator = stringResource(R.string.name_list_separator)
+    return remember(state.providers, state.autofillServices, state.credmanAutofill, none, follow, separator) {
+        SettingNames(state.providers, state.autofillServices, none, follow, state.credmanAutofill, separator)
     }
 }
 

@@ -7,7 +7,9 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Resources
+import io.github.littlemiaoo.passkeyswitch.R
 import io.github.littlemiaoo.passkeyswitch.core.ComponentId
+import io.github.littlemiaoo.passkeyswitch.core.NameBrackets
 import io.github.littlemiaoo.passkeyswitch.core.PasskeySupport
 import io.github.littlemiaoo.passkeyswitch.core.ProviderEntry
 import io.github.littlemiaoo.passkeyswitch.core.ProviderSource
@@ -21,7 +23,8 @@ import org.xmlpull.v1.XmlPullParser
  * 密码填充列表同样排除系统 CredentialManager 的填充服务。
  */
 class ProviderRepository(context: Context) : ProviderSource {
-    private val pm = context.applicationContext.packageManager
+    private val appContext = context.applicationContext
+    private val pm = appContext.packageManager
 
     override fun providers(): List<ProviderEntry> = queryEntries(
         action = CREDENTIAL_ACTION,
@@ -55,6 +58,11 @@ class ProviderRepository(context: Context) : ProviderSource {
             .distinctBy { ComponentId(it.packageName, it.name) }
             .filter { exclude == null || ComponentId(it.packageName, it.name) != exclude }
         val servicesPerPackage = services.groupingBy { it.packageName }.eachCount()
+        // 每次重新取：语言可能在运行期间切换
+        val brackets = NameBrackets(
+            open = appContext.getString(R.string.name_suffix_open),
+            close = appContext.getString(R.string.name_suffix_close),
+        )
         val entries = services.map { info ->
             val hasOwnLabel = info.labelRes != 0 || info.nonLocalizedLabel != null
             ProviderEntry(
@@ -65,12 +73,13 @@ class ProviderRepository(context: Context) : ProviderSource {
                     className = info.name,
                     packageName = info.packageName,
                     packageHasMultipleServices = (servicesPerPackage[info.packageName] ?: 0) > 1,
+                    brackets = brackets,
                 ),
                 isSystem = info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0,
                 passkey = passkeyOf(info),
             )
         }
-        return distinctDisplayNames(entries).sortedWith(compareBy({ it.isSystem }, { it.displayName }))
+        return distinctDisplayNames(entries, brackets).sortedWith(compareBy({ it.isSystem }, { it.displayName }))
     }
 
     // capability 的 name 属性通常不带命名空间，所以先读无命名空间的，再读 android 命名空间的

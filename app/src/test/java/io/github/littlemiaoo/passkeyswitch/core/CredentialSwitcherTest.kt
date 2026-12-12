@@ -1243,7 +1243,7 @@ class CredentialSwitcherTest {
         val pending = f.pendingCheck
         assertNotNull(pending)
         val result = f.switcher.revertPending(f.settings.snapshot()) as OperationResult.Failed
-        assertEquals("这条记录没有操作之前的值，无法恢复到操作之前", result.cause)
+        assertEquals(FailureCause.Message.CANNOT_REVERT, result.cause)
         assertEquals(RollbackResult.NotNeeded, result.rollback)
         assertTrue(f.settings.writes.isEmpty())
         assertEquals(pending, f.pendingCheck)

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_fault_none">故障注入 · 关闭</string>
+    <string name="debug_fault_write">故障注入 · 下次写入失败</string>
+    <string name="debug_fault_drop">故障注入 · 读回前断开</string>
+    <string name="debug_fault_kill">故障注入 · 读回前结束进程</string>
+    <string name="debug_fault_autofill">故障注入 · 写入密码填充前结束进程</string>
+    <string name="debug_update_network">检查更新 · 真实请求</string>
+    <string name="debug_update_available">检查更新 · 新版本（v1.1）</string>
+    <string name="debug_update_current">检查更新 · 已是最新（v1.0.0）</string>
+    <string name="debug_update_offline">检查更新 · 网络异常</string>
+    <string name="debug_update_not_found">检查更新 · 找不到发布信息（404）</string>
+    <string name="debug_update_rate_limited">检查更新 · 限流（429）</string>
+    <string name="debug_update_http_error">检查更新 · HTTP 错误（403）</string>
+    <string name="debug_update_invalid_response">检查更新 · 返回内容不对</string>
+    <string name="debug_update_invalid_version">检查更新 · 无效版本标签</string>
+</resources>

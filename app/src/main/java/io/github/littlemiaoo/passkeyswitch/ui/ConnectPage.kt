@@ -26,6 +26,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +36,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,6 +59,7 @@ class ConnectActions(
     val onDisconnect: () -> Unit,
     val onGoSwitch: () -> Unit,
     val onOpenDeveloperSettings: () -> Unit,
+    val onOpenShizuku: (() -> Unit)?,
     val onRetryRead: () -> Unit,
     val timeline: TimelineActions,
 )
@@ -71,6 +75,7 @@ fun ConnectPage(
 ) {
     val readFailedCause = state.connectVerifyFailure
         ?.takeIf { state.connection is ConnectionState.Connected && !state.busy }
+        ?.localizedText()
     Column(
         modifier
             .fillMaxSize()
@@ -140,6 +145,7 @@ fun ConnectPage(
                 dimmed = unavailable,
                 isError = shizukuInfo?.isFailure == true,
                 onConnect = { actions.onConnect(ChannelKind.SHIZUKU) },
+                onOpenShizuku = actions.onOpenShizuku.takeIf { showOpenShizuku(state, it != null) },
             )
         }
     }
@@ -300,32 +306,13 @@ private fun ChannelRow(
     isError: Boolean,
     onConnect: () -> Unit,
     dimmed: Boolean = false,
+    onOpenShizuku: (() -> Unit)? = null,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        IconBlock(
-            icon = icon,
-            modifier = Modifier.alpha(if (dimmed) 0.5f else 1f),
-        )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (dimmed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    val viewport = LocalWindowInfo.current.containerSize
+    val stackConnect = with(LocalDensity.current) { viewport.width.toDp() < 420.dp && fontScale >= 1.5f }
+    val connectButton: @Composable (Modifier) -> Unit = { modifier ->
         Button(
+            modifier = modifier,
             onClick = onConnect,
             enabled = enabled,
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
@@ -333,6 +320,46 @@ private fun ChannelRow(
             Text(stringResource(R.string.action_connect))
         }
     }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            IconBlock(
+                icon = icon,
+                modifier = Modifier.alpha(if (dimmed) 0.5f else 1f),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (dimmed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (onOpenShizuku != null) {
+                    TextButton(
+                        onClick = onOpenShizuku,
+                        contentPadding = PaddingValues(end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    ) { Text(stringResource(R.string.action_open_shizuku)) }
+                }
+            }
+            if (!stackConnect) connectButton(Modifier)
+        }
+        if (stackConnect) connectButton(Modifier.align(Alignment.End))
+    }
+}
+
+internal fun showOpenShizuku(state: MainUiState, managerAvailable: Boolean): Boolean {
+    if (!managerAvailable || !state.shizukuInstalled || state.connection != ConnectionState.Disconnected) return false
+    return state.shizuku == ShizukuState.UNAVAILABLE ||
+        state.shizukuFailure == ChannelOpenResult.ShizukuDenied ||
+        state.shizukuFailure == ChannelOpenResult.Error(SHIZUKU_NOT_RUNNING)
 }
 
 private data class Quad(val container: Color, val iconBg: Color, val iconTint: Color, val title: Color)

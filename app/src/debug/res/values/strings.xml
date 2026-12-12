@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_fault_none">Fault injection · Off</string>
+    <string name="debug_fault_write">Fault injection · Fail next write</string>
+    <string name="debug_fault_drop">Fault injection · Drop before readback</string>
+    <string name="debug_fault_kill">Fault injection · Kill before readback</string>
+    <string name="debug_fault_autofill">Fault injection · Kill before autofill write</string>
+    <string name="debug_update_network">Update check · Real request</string>
+    <string name="debug_update_available">Update check · New version (v1.1)</string>
+    <string name="debug_update_current">Update check · Current version (v1.0.0)</string>
+    <string name="debug_update_offline">Update check · Offline</string>
+    <string name="debug_update_not_found">Update check · Not found (404)</string>
+    <string name="debug_update_rate_limited">Update check · Rate limited (429)</string>
+    <string name="debug_update_http_error">Update check · HTTP error (403)</string>
+    <string name="debug_update_invalid_response">Update check · Invalid response</string>
+    <string name="debug_update_invalid_version">Update check · Invalid release tag</string>
+</resources>

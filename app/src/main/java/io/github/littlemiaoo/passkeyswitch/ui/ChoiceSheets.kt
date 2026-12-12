@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -312,9 +313,11 @@ private fun OthersSheet(
         }
     }
     Spacer(Modifier.height(4.dp))
-    if (!canOpenMore) SheetNote(stringResource(R.string.others_limit, MAX_OTHER_PROVIDERS))
+    if (!canOpenMore) {
+        SheetNote(pluralStringResource(R.plurals.others_limit, MAX_OTHER_PROVIDERS, MAX_OTHER_PROVIDERS))
+    }
     val unlisted = unlistedCount(baseline, rows)
-    if (unlisted > 0) SheetNote(stringResource(R.string.others_unlisted, unlisted))
+    if (unlisted > 0) SheetNote(pluralStringResource(R.plurals.others_unlisted, unlisted, unlisted))
     val toggles = togglesOf(rows, initial, draft)
     Row(
         Modifier

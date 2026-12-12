@@ -46,7 +46,7 @@ class PairingService : Service() {
     }
 
     private fun start(intent: Intent) {
-        ensureChannel()
+        ensureChannel(this)
         startForeground(
             NOTIFICATION_ID,
             buildNotification(getString(R.string.pairing_searching), withInput = false, ongoing = true),
@@ -58,7 +58,7 @@ class PairingService : Service() {
         timeoutJob?.cancel()
         timeoutJob = scope.launch {
             delay(TIMEOUT_MS)
-            finish(PairingState.Failed(getString(R.string.pairing_timeout)))
+            finish(PairingState.Failed(PairingFailure.Known.TIMED_OUT))
         }
 
         val manualPort = intent.getIntExtra(EXTRA_MANUAL_PORT, 0).takeIf { it > 0 }
@@ -90,7 +90,7 @@ class PairingService : Service() {
     private fun submit(code: String) {
         val target = port
         if (target == null || code.isEmpty()) {
-            fail(getString(R.string.pairing_restart_needed), withInput = target != null)
+            fail(PairingFailure.Known.RESTART_NEEDED, withInput = target != null)
             return
         }
         pairJob?.cancel()
@@ -105,21 +105,29 @@ class PairingService : Service() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                fail(e.message ?: e.javaClass.simpleName, withInput = true)
+                fail(PairingFailure.Raw(e.message ?: e.javaClass.simpleName), withInput = true)
             }
         }
     }
 
-    private fun fail(message: String, withInput: Boolean) {
-        PairingStateHolder.update(PairingState.Failed(message))
-        notify(buildNotification(getString(R.string.pairing_failed, message), withInput = withInput, ongoing = true))
+    private fun fail(cause: PairingFailure, withInput: Boolean) {
+        PairingStateHolder.update(PairingState.Failed(cause))
+        notify(buildNotification(failedText(cause), withInput = withInput, ongoing = true))
     }
+
+    private fun failedText(cause: PairingFailure): String = getString(
+        R.string.pairing_failed,
+        when (cause) {
+            is PairingFailure.Known -> getString(cause.text)
+            is PairingFailure.Raw -> cause.message
+        },
+    )
 
     private fun finish(state: PairingState) {
         PairingStateHolder.update(state)
         val text = when (state) {
             PairingState.Paired -> getString(R.string.pairing_success)
-            is PairingState.Failed -> getString(R.string.pairing_failed, state.message)
+            is PairingState.Failed -> failedText(state.cause)
             else -> ""
         }
         stopForeground(STOP_FOREGROUND_DETACH)
@@ -143,13 +151,6 @@ class PairingService : Service() {
         scope.cancel()
         discovery?.close()
         super.onDestroy()
-    }
-
-    private fun ensureChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID, getString(R.string.pairing_channel_name), NotificationManager.IMPORTANCE_HIGH,
-        )
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     private fun notify(notification: Notification) =
@@ -199,6 +200,24 @@ class PairingService : Service() {
         const val CHANNEL_ID = "pairing"
         private const val NOTIFICATION_ID = 1
         private const val TIMEOUT_MS = 5 * 60 * 1000L
+
+        private fun ensureChannel(context: Context) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, context.getString(R.string.pairing_channel_name), NotificationManager.IMPORTANCE_HIGH,
+            )
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+
+        /** 语言切换后同步已有类别的名称，不改变用户设置的重要性。 */
+        fun refreshChannelName(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return
+            val name = context.getString(R.string.pairing_channel_name)
+            if (channel.name != name) {
+                channel.name = name
+                manager.createNotificationChannel(channel)
+            }
+        }
 
         /** 给了端口就不走 mDNS；端口和配对码都给了就直接配对。 */
         fun start(context: Context, manualPort: Int? = null, manualCode: String? = null) {

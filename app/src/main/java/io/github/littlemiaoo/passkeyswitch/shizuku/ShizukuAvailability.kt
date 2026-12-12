@@ -1,6 +1,7 @@
 package io.github.littlemiaoo.passkeyswitch.shizuku
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,12 @@ import rikka.shizuku.Shizuku
 object ShizukuAvailability {
     // 清单的 <queries> 里必须声明它，才能查到是否安装
     private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+
+    fun managerIntent(context: Context): Intent? =
+        context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)?.apply {
+            // 管理器留在自己的任务里，返回时回到当前页面
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
 
     /** 版本太旧（v11 之前不支持 UserService）也算 UNAVAILABLE。 */
     fun state(): ShizukuState = try {

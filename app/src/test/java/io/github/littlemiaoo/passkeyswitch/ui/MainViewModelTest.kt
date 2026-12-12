@@ -1,6 +1,7 @@
 package io.github.littlemiaoo.passkeyswitch.ui
 
 import io.github.littlemiaoo.passkeyswitch.BuildVariantHooks
+import io.github.littlemiaoo.passkeyswitch.adb.PairingFailure
 import io.github.littlemiaoo.passkeyswitch.adb.PairingState
 import io.github.littlemiaoo.passkeyswitch.core.BW
 import io.github.littlemiaoo.passkeyswitch.core.BW_AF
@@ -18,6 +19,7 @@ import io.github.littlemiaoo.passkeyswitch.core.CredentialSnapshot
 import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsLog
 import io.github.littlemiaoo.passkeyswitch.core.FakeChannelOpener
 import io.github.littlemiaoo.passkeyswitch.core.FakeKeyValueFile
+import io.github.littlemiaoo.passkeyswitch.core.FailureCause
 import io.github.littlemiaoo.passkeyswitch.core.KEY_PENDING
 import io.github.littlemiaoo.passkeyswitch.core.KeyChange
 import io.github.littlemiaoo.passkeyswitch.core.Match
@@ -35,6 +37,8 @@ import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Present
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Unset
 import io.github.littlemiaoo.passkeyswitch.core.ShizukuState
 import io.github.littlemiaoo.passkeyswitch.core.StepStatus
+import io.github.littlemiaoo.passkeyswitch.core.ThemePreference
+import io.github.littlemiaoo.passkeyswitch.core.ThemePreferences
 import io.github.littlemiaoo.passkeyswitch.core.TimelineStep
 import io.github.littlemiaoo.passkeyswitch.core.UnifyCandidate
 import io.github.littlemiaoo.passkeyswitch.core.V1_BACKUP
@@ -46,8 +50,12 @@ import io.github.littlemiaoo.passkeyswitch.core.fakeSettingsOf
 import io.github.littlemiaoo.passkeyswitch.core.components
 import io.github.littlemiaoo.passkeyswitch.core.newStateStore
 import io.github.littlemiaoo.passkeyswitch.core.planChange
+import io.github.littlemiaoo.passkeyswitch.shizuku.SHIZUKU_NO_ANSWER
+import io.github.littlemiaoo.passkeyswitch.shizuku.SHIZUKU_NOT_RUNNING
+import io.github.littlemiaoo.passkeyswitch.system.UpdateResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -56,6 +64,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -103,10 +112,12 @@ class MainViewModelTest {
     private val settings = fakeSettingsOf(base)
     private val channels = FakeChannelOpener { ChannelOpenResult.Ready(settings) }
     private val file = FakeKeyValueFile()
+    private val themeFile = FakeKeyValueFile()
 
     // 延迟创建，让用例先往文件里放数据
     private val store by lazy { newStateStore(file) }
     private var shizuku = ShizukuState.UNAVAILABLE
+    private var shizukuInstalled = true
     private var paired = false
     private var hooks: BuildVariantHooks = PassThroughHooks
 
@@ -119,13 +130,18 @@ class MainViewModelTest {
 
     private var now = 0L
 
-    private fun viewModel(idleTimeoutMs: Long = Long.MAX_VALUE) = MainViewModel(
+    private fun viewModel(
+        idleTimeoutMs: Long = Long.MAX_VALUE,
+        checkForUpdate: suspend () -> UpdateResult = { error("Unexpected update check") },
+    ) = MainViewModel(
         providerSource, channels, store, DiagnosticsLog({ 0L }),
         shizukuState = { shizuku },
-        shizukuInstalled = { true },
+        shizukuInstalled = { shizukuInstalled },
         isPaired = { paired },
         clock = { now },
         hooks = hooks,
+        themePreferences = ThemePreferences(themeFile),
+        checkForUpdate = checkForUpdate,
         startPairing = { port, code -> pairingRequests += port to code },
         stopPairing = { pairingStops++ },
         idleTimeoutMs = idleTimeoutMs,
@@ -155,6 +171,212 @@ class MainViewModelTest {
         store.commit(PersistedState(pending = planChange(base, ChangeTarget(OP, OP_AF))))
         settings.stored[CredentialKey.ENABLED] = Present(X.flatten() + ":" + OP.flatten())
         settings.stored[CredentialKey.PRIMARY] = Present(OP.flatten())
+    }
+
+    @Test fun openingSettingsClosesStartupWindowAndBackKeepsTab() = scope.runTest {
+        val vm = viewModel()
+        vm.openSettings()
+        shizuku = ShizukuState.READY
+        vm.onShizukuChanged()
+        runCurrent()
+        assertEquals(Screen.SETTINGS, vm.state.value.screen)
+        assertEquals(Tab.CONNECT, vm.state.value.tab)
+        assertTrue(channels.kinds.isEmpty())
+
+        vm.goBack()
+        vm.selectTab(Tab.SWITCH)
+        vm.openSettings()
+        vm.openAbout()
+        advanceTimeBy(31_000)
+        vm.goBack()
+        assertEquals(Screen.SETTINGS, vm.state.value.screen)
+        vm.goBack()
+        assertEquals(Screen.MAIN, vm.state.value.screen)
+        assertEquals(Tab.SWITCH, vm.state.value.tab)
+    }
+
+    @Test fun shizukuManagerLaunchClosesStartupWindow() = scope.runTest {
+        val vm = viewModel()
+        vm.onOpenShizuku { true }
+        vm.onBackground()
+        shizuku = ShizukuState.READY
+        vm.onForeground()
+        vm.onShizukuChanged()
+        runCurrent()
+        assertEquals(Tab.CONNECT, vm.state.value.tab)
+        assertEquals(ShizukuState.READY, vm.state.value.shizuku)
+        assertTrue(channels.kinds.isEmpty())
+    }
+
+    @Test fun returningFromShizukuSkipsOnlyOneForegroundReconnect() = scope.runTest {
+        val vm = afterFailedForegroundReconnect()
+        vm.onOpenShizuku { true }
+        vm.onPaused()
+        // 管理器首帧较慢时，onStop 可能晚于启动兜底计时
+        advanceTimeBy(3_000)
+        vm.onBackground()
+        shizuku = ShizukuState.READY
+        channels.next = { ChannelOpenResult.Ready(settings) }
+        vm.onForeground()
+        vm.onShizukuChanged()
+        runCurrent()
+        assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        assertEquals(Tab.CONNECT, vm.state.value.tab)
+        assertEquals(2, channels.kinds.size)
+
+        vm.onBackground()
+        vm.onForeground()
+        runCurrent()
+        assertEquals(ConnectionState.Connected(ChannelKind.SHIZUKU), vm.state.value.connection)
+        assertEquals(3, channels.kinds.size)
+    }
+
+    @Test fun failedShizukuLaunchDoesNotSuppressTheNextOrdinaryReconnect() = scope.runTest {
+        val vm = afterFailedForegroundReconnect()
+        vm.onOpenShizuku { false }
+        vm.onBackground()
+        vm.onForeground()
+        runCurrent()
+        assertEquals(3, channels.kinds.size)
+    }
+
+    @Test fun shizukuLaunchThatStaysInForegroundDoesNotSuppressTheNextOrdinaryReconnect() = scope.runTest {
+        val vm = afterFailedForegroundReconnect()
+        vm.onOpenShizuku { true }
+        vm.onShizukuLaunchStayedInForeground()
+        vm.onBackground()
+        vm.onForeground()
+        runCurrent()
+        assertEquals(3, channels.kinds.size)
+    }
+
+    @Test fun shizukuLaunchWithoutLifecycleChangesExpires() = scope.runTest {
+        val vm = afterFailedForegroundReconnect()
+        vm.onOpenShizuku { true }
+        advanceTimeBy(2_001)
+        vm.onBackground()
+        vm.onForeground()
+        runCurrent()
+        assertEquals(3, channels.kinds.size)
+    }
+
+    private suspend fun TestScope.afterFailedForegroundReconnect(): MainViewModel {
+        val vm = connectedViewModel()
+        vm.selectTab(Tab.CONNECT)
+        vm.onBackground()
+        shizuku = ShizukuState.UNAVAILABLE
+        channels.next = { ChannelOpenResult.Error(SHIZUKU_NOT_RUNNING) }
+        advanceTimeBy(30_001)
+        vm.onForeground()
+        vm.onShizukuChanged()
+        runCurrent()
+        assertEquals(2, channels.kinds.size)
+        assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        return vm
+    }
+
+    @Test fun openShizukuAvailabilityDependsOnReasonManagerAndConnection() {
+        val stopped = MainUiState(shizuku = ShizukuState.UNAVAILABLE, shizukuInstalled = true)
+        val needsPermission = stopped.copy(shizuku = ShizukuState.PERMISSION_NEEDED)
+        val denied = needsPermission.copy(shizukuFailure = ChannelOpenResult.ShizukuDenied)
+        assertTrue(showOpenShizuku(stopped, managerAvailable = true))
+        assertTrue(showOpenShizuku(denied, managerAvailable = true))
+        assertFalse(showOpenShizuku(stopped, managerAvailable = false))
+        assertFalse(showOpenShizuku(stopped.copy(shizukuInstalled = false), managerAvailable = true))
+        assertFalse(showOpenShizuku(needsPermission, managerAvailable = true))
+        assertFalse(showOpenShizuku(stopped.copy(shizuku = ShizukuState.READY), managerAvailable = true))
+        assertFalse(showOpenShizuku(needsPermission.copy(shizukuFailure = ChannelOpenResult.Error(SHIZUKU_NO_ANSWER)), true))
+        assertFalse(showOpenShizuku(needsPermission.copy(shizukuFailure = ChannelOpenResult.Error("failed")), true))
+        assertFalse(showOpenShizuku(denied.copy(connection = ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING)), true))
+        assertFalse(showOpenShizuku(denied.copy(connection = ConnectionState.Connecting(ChannelKind.SHIZUKU, null, false)), true))
+    }
+
+    @Test fun shizukuFailureClearsOnlyWhenAvailabilityChanges() = scope.runTest {
+        shizuku = ShizukuState.PERMISSION_NEEDED
+        channels.next = { ChannelOpenResult.ShizukuDenied }
+        val vm = viewModel()
+        vm.onConnectClicked(ChannelKind.SHIZUKU)
+        runCurrent()
+        vm.onShizukuChanged()
+        assertEquals(ChannelOpenResult.ShizukuDenied, vm.state.value.shizukuFailure)
+        assertTrue(showOpenShizuku(vm.state.value, true))
+        shizuku = ShizukuState.READY
+        vm.onShizukuChanged()
+        assertNull(vm.state.value.shizukuFailure)
+        assertFalse(showOpenShizuku(vm.state.value, true))
+
+        val startTimeout = ChannelOpenResult.Error("service start timed out")
+        channels.next = { startTimeout }
+        vm.onConnectClicked(ChannelKind.SHIZUKU)
+        runCurrent()
+        vm.onShizukuChanged()
+        assertEquals(startTimeout, vm.state.value.shizukuFailure)
+        shizukuInstalled = false
+        shizuku = ShizukuState.UNAVAILABLE
+        vm.onShizukuChanged()
+        assertNull(vm.state.value.shizukuFailure)
+        assertFalse(showOpenShizuku(vm.state.value, true))
+    }
+
+    @Test fun aboutChecksOnlyOnClickAndKeepsRequestAcrossForegroundChanges() = scope.runTest {
+        val response = CompletableDeferred<UpdateResult>()
+        var requests = 0
+        val vm = viewModel { requests++; response.await() }
+        vm.openSettings()
+        vm.openAbout()
+        runCurrent()
+        assertEquals(0, requests)
+        vm.onCheckForUpdate()
+        vm.onCheckForUpdate()
+        runCurrent()
+        assertTrue(vm.state.value.checkingForUpdate)
+        vm.onBackground(changingConfigurations = true)
+        vm.onForeground()
+        runCurrent()
+        assertEquals(Screen.ABOUT, vm.state.value.screen)
+        assertEquals(1, requests)
+        response.complete(UpdateResult.Current)
+        runCurrent()
+        assertFalse(vm.state.value.checkingForUpdate)
+        vm.goBack()
+        vm.openAbout()
+        assertEquals(UpdateResult.Current, vm.state.value.updateResult)
+        assertEquals(1, requests)
+    }
+
+    @Test fun leavingAboutCancelsAndIgnoresLateResultAfterAnotherCheck() = scope.runTest {
+        val old = CompletableDeferred<UpdateResult>()
+        val next = CompletableDeferred<UpdateResult>()
+        val requests = listOf(old, next).iterator()
+        val vm = viewModel {
+            val response = requests.next()
+            withContext(NonCancellable) { response.await() }
+        }
+        vm.openSettings()
+        vm.openAbout()
+        vm.onCheckForUpdate()
+        runCurrent()
+        vm.goBack()
+        assertFalse(vm.state.value.checkingForUpdate)
+        vm.openAbout()
+        vm.onCheckForUpdate()
+        runCurrent()
+        val available = UpdateResult.Available("v1.1", "https://github.com/example/app/releases/tag/v1.1")
+        next.complete(available)
+        runCurrent()
+        old.complete(UpdateResult.NotFound)
+        runCurrent()
+        assertEquals(available, vm.state.value.updateResult)
+        assertFalse(vm.state.value.checkingForUpdate)
+    }
+
+    @Test fun themeAppliesEvenWhenItCannotBeSaved() = scope.runTest {
+        val vm = viewModel()
+        vm.selectTheme(ThemePreference.LIGHT)
+        themeFile.shouldFail = { true }
+        vm.selectTheme(ThemePreference.DARK)
+        assertEquals(ThemePreference.DARK, vm.state.value.theme)
+        assertEquals(ThemePreference.LIGHT, ThemePreferences(themeFile.reopened()).load())
     }
 
     @Test fun initialStateListsProvidersAndHidesCurrent() = scope.runTest {
@@ -389,7 +611,7 @@ class MainViewModelTest {
         // 没有通知权限时必须始终能手动输入
         assertTrue(showManualPairForm(PairingState.AwaitingCode(1), notificationsAllowed = false, searchTimedOut = false))
         assertTrue(showManualPairForm(PairingState.Idle, notificationsAllowed = false, searchTimedOut = false))
-        assertTrue(showManualPairForm(PairingState.Failed("x"), notificationsAllowed = true, searchTimedOut = false))
+        assertTrue(showManualPairForm(PairingState.Failed(PairingFailure.Raw("x")), notificationsAllowed = true, searchTimedOut = false))
         assertTrue(showManualPairForm(PairingState.Searching, notificationsAllowed = true, searchTimedOut = true))
         assertFalse(showManualPairForm(PairingState.Searching, notificationsAllowed = true, searchTimedOut = false))
         assertFalse(showManualPairForm(PairingState.AwaitingCode(1), notificationsAllowed = true, searchTimedOut = false))
@@ -701,7 +923,7 @@ class MainViewModelTest {
         vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
         runCurrent()
         assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
-        assertEquals("IllegalStateException: first read failed", vm.state.value.connectVerifyFailure)
+        assertEquals(FailureCause.Raw("IllegalStateException: first read failed"), vm.state.value.connectVerifyFailure)
         assertEquals(StepStatus.CURRENT, vm.statusOf(TimelineStep.VERIFY))
         assertTrue(vm.state.value.guideOpen)
         vm.onDisconnectClicked()
@@ -740,7 +962,7 @@ class MainViewModelTest {
         assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
         assertTrue(vm.state.value.guideOpen)
         assertEquals(StepStatus.CURRENT, vm.statusOf(TimelineStep.VERIFY))
-        assertEquals("IllegalStateException: read failed while pending", vm.state.value.connectVerifyFailure)
+        assertEquals(FailureCause.Raw("IllegalStateException: read failed while pending"), vm.state.value.connectVerifyFailure)
         assertTrue(vm.state.value.result is OperationResult.Mismatch)
         assertTrue(vm.state.value.hasPending)
         advanceTimeBy(5_000)
@@ -1082,6 +1304,17 @@ class MainViewModelTest {
         assertTrue(undoOnResultBar(vm.state.value))
     }
 
+    @Test fun openingSettingsDropsTheShownNotice() = scope.runTest {
+        halfWrittenUnify()
+        val vm = connectedViewModel()
+        vm.onAutofillChosen(OP_AF); advanceUntilIdle()
+        settings.readError = RuntimeException("boom")
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertEquals(Notice.REFRESH_FAILED, vm.state.value.notice)
+        vm.openSettings()
+        assertNull(vm.state.value.notice)
+    }
+
     @Test fun refreshFailureWithMismatchShowsNotice() = scope.runTest {
         halfWrittenUnify()
         val vm = connectedViewModel()
@@ -1131,7 +1364,7 @@ class MainViewModelTest {
         file.shouldFail = { true }
         vm.onAcceptPendingClicked()
         assertEquals(
-            OperationResult.Failed("无法保存，请检查存储空间后重试。", RollbackResult.NotNeeded),
+            OperationResult.Failed(FailureCause.Message.ACCEPT_NOT_PERSISTED, RollbackResult.NotNeeded),
             vm.state.value.result,
         )
         assertTrue(vm.state.value.hasPending)
@@ -1406,7 +1639,7 @@ class MainViewModelTest {
     }
 
     @Test fun displayNameHandlesUnsetEmptyAndUnknown() {
-        val names = SettingNames(fakeProviders, fakeAutofill, none = "无", follow = "跟随通行密钥提供方", credmanAutofill = null)
+        val names = SettingNames(fakeProviders, fakeAutofill, none = "无", follow = "跟随通行密钥提供方", credmanAutofill = null, separator = "、")
         assertNull(displayNameOf(fakeAutofill, SettingValue.Unset))
         assertNull(displayNameOf(fakeAutofill, Present("")))
         assertEquals("无", names.autofill(SettingValue.Unset))
@@ -1448,7 +1681,7 @@ class MainViewModelTest {
 
     @Test fun noneAndFollowDisplayNames() {
         val credman = ComponentId("com.android.credentialmanager", "com.android.credentialmanager.autofill.CredentialAutofillService")
-        val names = SettingNames(fakeProviders, fakeAutofill, none = "无", follow = "跟随通行密钥提供方", credmanAutofill = credman)
+        val names = SettingNames(fakeProviders, fakeAutofill, none = "无", follow = "跟随通行密钥提供方", credmanAutofill = credman, separator = "、")
         assertEquals("无", names.autofill(SettingValue.Unset))
         assertEquals("无", names.autofill(Present("")))
         assertEquals("无", names.primary(Present("")))
@@ -1466,7 +1699,7 @@ class MainViewModelTest {
 
     @Test fun entryVisibilityRules() {
         val record = planChange(base, ChangeTarget(passkey = OP))
-        val failed = OperationResult.Failed("x", RollbackResult.NotNeeded)
+        val failed = OperationResult.Failed(FailureCause.Raw("x"), RollbackResult.NotNeeded)
         val mismatch = OperationResult.Mismatch(Conflict(record, base), blockedNewChange = false)
         fun verified(kind: ChangeKind) = OperationResult.Verified(kind, base)
         val read = MainUiState(current = base)
@@ -1644,11 +1877,13 @@ class MainViewModelTest {
     }
 
     @Test fun primaryNameJoinsMultipleComponents() {
-        assertEquals("小米密码管理、1Password", primaryNameOf(fakeProviders, Present("${X.flatten()}:${OP.flatten()}")))
-        assertEquals("小米密码管理", primaryNameOf(fakeProviders, Present(X.flatten())))
-        assertNull(primaryNameOf(fakeProviders, Present("")))
-        assertNull(primaryNameOf(fakeProviders, Unset))
-        assertEquals("gone.pkg", primaryNameOf(fakeProviders, Present("gone.pkg/.A:gone.pkg/.B")))
+        val multiple = Present("${X.flatten()}:${OP.flatten()}")
+        assertEquals("小米密码管理、1Password", primaryNameOf(fakeProviders, multiple, "、"))
+        assertEquals("小米密码管理, 1Password", primaryNameOf(fakeProviders, multiple, ", "))
+        assertEquals("小米密码管理", primaryNameOf(fakeProviders, Present(X.flatten()), "、"))
+        assertNull(primaryNameOf(fakeProviders, Present(""), "、"))
+        assertNull(primaryNameOf(fakeProviders, Unset, "、"))
+        assertEquals("gone.pkg", primaryNameOf(fakeProviders, Present("gone.pkg/.A:gone.pkg/.B"), "、"))
     }
 
     @Test fun primaryPackageOfSameAppOnly() {

@@ -1,0 +1,267 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CredSwitcher</string>
+
+    <!-- 两页框架 -->
+    <string name="main_title">CredSwitcher</string>
+    <string name="tab_connect">连接</string>
+    <string name="tab_switch">切换</string>
+    <string name="action_more">更多</string>
+    <string name="status_disconnected">未连接</string>
+    <string name="status_connecting">连接中</string>
+    <string name="status_connected">已连接</string>
+    <string name="status_connected_wireless">已连接（无线调试）</string>
+    <string name="status_connected_shizuku">已连接（Shizuku）</string>
+    <string name="status_disconnected_hint">请通过下方无线调试或 Shizuku 连接服务</string>
+    <string name="status_connected_hint">权限通道就绪，可前往切换页读取或修改设置</string>
+    <string name="status_connecting_hint">正在建立特权会话，请稍候</string>
+
+    <!-- 连接页 -->
+    <string name="step_finding_port">正在查找无线调试端口…</string>
+    <string name="step_connecting">正在连接…</string>
+    <string name="step_awaiting_shizuku">等待 Shizuku 授权…</string>
+    <string name="step_starting_shizuku">正在启动 Shizuku 服务…</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_collapse">收起</string>
+    <string name="action_disconnect">断开</string>
+    <string name="action_connect">连接</string>
+    <string name="action_go_switch">去切换</string>
+    <string name="channel_wireless">无线调试</string>
+    <string name="channel_wireless_desc">免 Root，通过本机无线调试授权连接</string>
+    <string name="channel_shizuku">Shizuku</string>
+    <string name="channel_shizuku_ready">Shizuku 已运行，可直接请求授权连接</string>
+    <string name="shizuku_not_installed">没有安装 Shizuku，可以用上面的无线调试连接</string>
+    <string name="shizuku_not_running">Shizuku 没有运行，请先在 Shizuku 里启动服务</string>
+    <string name="shizuku_denied">Shizuku 授权被拒绝。可以在 Shizuku 里允许本 App 后再连接</string>
+    <string name="shizuku_no_answer">Shizuku 没有回应授权请求。请确认 Shizuku 正常运行后再连接</string>
+    <string name="shizuku_error">Shizuku 连接出错：%s</string>
+
+    <!-- 切换页 -->
+    <string name="connect_first">请先连接</string>
+    <string name="connect_first_hint">请先到连接页连接</string>
+    <string name="action_go_connect">去连接</string>
+    <string name="notice_refresh_failed">刷新失败，下面仍是上次读到的值。</string>
+    <string name="notice_connect_first">请先连接</string>
+    <string name="notice_revert_breaks_primary">恢复会让当前首选失效，没有写入</string>
+    <string name="current_unknown">尚未读取</string>
+    <string name="read_current">查看当前设置</string>
+    <string name="action_refresh">刷新</string>
+    <string name="current_read_time_short">%s 读取</string>
+    <string name="section_current_services">当前凭据服务</string>
+    <string name="section_more_actions">快捷操作</string>
+    <string name="entry_manage_others_none">暂未另外启用其他提供方</string>
+    <plurals name="entry_manage_others_count">
+        <item quantity="other">已另外启用 %d 个提供方</item>
+    </plurals>
+    <plurals name="entry_manage_others_unlisted">
+        <item quantity="other">另有 %d 项未列出</item>
+    </plurals>
+    <string name="value_unset">无</string>
+    <string name="value_follow_passkey">跟随通行密钥提供方</string>
+    <string name="passkey_supported">支持通行密钥</string>
+    <string name="passkey_not_supported">不支持通行密钥</string>
+    <string name="passkey_unknown">未知</string>
+    <string name="provider_system_tag">系统自带</string>
+    <string name="label_passkey">通行密钥提供方</string>
+    <string name="label_autofill">密码填充服务</string>
+    <!-- 切换页两块的副标题 -->
+    <plurals name="section_installed_count">
+        <item quantity="other">已安装 %d 个</item>
+    </plurals>
+    <string name="section_none_installed">未发现已安装的服务</string>
+    <string name="section_summary_join">%1$s · %2$s</string>
+    <!-- 切换页操作行：标题和说明 -->
+    <string name="entry_change_passkey">更换通行密钥提供方</string>
+    <string name="entry_change_autofill">更换密码填充服务</string>
+    <string name="entry_manage_others">管理其他提供方</string>
+    <string name="entry_unify">统一为一个应用</string>
+    <string name="entry_unify_desc">通行密钥和密码填充用同一个 App</string>
+    <string name="entry_undo">撤销上一次改动</string>
+    <string name="entry_undo_desc">把上一次改动涉及的项改回去</string>
+    <string name="entry_recheck_desc">读取现在的值，核对上次没核对完的操作</string>
+    <string name="entry_restore">恢复到使用本 App 之前的设置</string>
+    <string name="entry_restore_desc">把三项设置改回第一次改动之前</string>
+    <string name="entry_open_system_settings">打开系统设置</string>
+    <string name="entry_open_system_settings_desc">在系统里管理通行密钥和密码填充</string>
+    <string name="action_copy_diagnostics">复制诊断信息</string>
+    <string name="action_feedback">反馈问题</string>
+    <string name="feedback_coolapk">酷安</string>
+    <string name="feedback_github">GitHub Issues</string>
+    <string name="feedback_hint">请把复制的诊断信息一起粘贴过去</string>
+    <string name="diagnostics_copied">诊断信息已复制</string>
+
+    <!-- 底部面板 -->
+    <string name="current_in_use">当前在用</string>
+    <string name="passkey_none_desc">只取消首选，已启用的其他提供方不受影响</string>
+    <string name="autofill_none_desc">不使用密码填充服务</string>
+    <string name="unify_empty">没有同时提供通行密钥和密码填充的应用</string>
+    <string name="unify_choose_passkey">选择通行密钥服务</string>
+    <string name="unify_choose_autofill">选择密码填充服务</string>
+    <string name="unify_will_write">确认后将写入：</string>
+    <string name="action_confirm">确认</string>
+    <string name="action_back">返回</string>
+    <!-- 管理其他提供方面板 -->
+    <string name="others_primary_note">首选 %1$s 始终启用，要更换请在切换页点按「通行密钥提供方」一行</string>
+    <string name="others_no_primary">当前没有首选</string>
+    <plurals name="others_limit">
+        <item quantity="other">最多同时启用 %1$d 个其他提供方</item>
+    </plurals>
+    <plurals name="others_unlisted">
+        <item quantity="other">另有 %1$d 项不在列表里，保存时保持不变</item>
+    </plurals>
+    <string name="others_empty">除首选外没有其他已安装的提供方</string>
+    <string name="action_save">保存</string>
+
+    <!-- 恢复确认框；项名也用于不一致时的表格 -->
+    <string name="key_enabled">通行密钥已启用列表</string>
+    <string name="key_primary">首选通行密钥提供方</string>
+    <string name="restore_backup_time">备份时间：%s</string>
+    <string name="restore_changed_hint">刚才读到的值已变化，请重新确认</string>
+    <string name="restore_value_change">%1$s → %2$s</string>
+    <!-- 显示名相同、原始值不同时附上原始形式 -->
+    <string name="value_with_raw">%1$s（%2$s）</string>
+    <string name="raw_unset">未设置</string>
+    <string name="raw_empty">空值</string>
+    <string name="restore_unchanged">不变</string>
+    <string name="action_restore_confirm">恢复</string>
+
+    <!-- 结果 -->
+    <string name="result_change_verified">已保存并核对。</string>
+    <string name="action_undo">撤销</string>
+    <string name="result_switch_failed">切换失败</string>
+    <string name="result_undo_failed">撤销失败</string>
+    <string name="result_revert_failed">没能恢复到这次操作之前</string>
+    <string name="result_accept_failed">保存失败</string>
+    <string name="result_recheck_failed">核对失败</string>
+    <string name="result_unverifiable">无法核对</string>
+    <string name="result_restore_verified">已恢复并核对</string>
+    <string name="result_undo_verified">已撤销并核对</string>
+    <string name="result_revert_verified">已恢复到这次操作之前</string>
+    <string name="result_confirm_restore">请在确认框里确认要恢复的设置</string>
+    <string name="result_restore_failed">恢复失败</string>
+    <string name="result_read_failed">读取失败</string>
+    <string name="result_nothing_to_check">没有需要核对的操作</string>
+    <string name="result_no_change">已经是这个设置，没有修改</string>
+    <string name="result_already_restored">已经是使用本 App 之前的设置</string>
+    <string name="result_nothing_to_undo">没有可以撤销的改动</string>
+    <string name="result_changed_elsewhere">设置已在别处被改动，未撤销</string>
+    <string name="result_primary_changed">首选已在别处更改，请重新打开面板选择</string>
+    <string name="result_undo_breaks_primary">撤销会让当前首选失效，未撤销</string>
+    <string name="rollback_succeeded">已撤回本次修改</string>
+    <string name="rollback_failed">撤回也失败了：%s</string>
+    <string name="rollback_unreadable">已尝试撤回，但没能读回确认是否生效。请重新连接后点「重新核对」。</string>
+    <string name="rollback_mismatch">已尝试撤回，但读回的值和操作前不一致：已启用 %1$s；首选 %2$s；密码填充 %3$s。请重新连接后点「重新核对」，再按提示处理。</string>
+    <string name="action_recheck">重新核对</string>
+    <string name="recheck_hint">请重新连接后点「重新核对」</string>
+    <string name="mismatch_blocked">上一次操作没有完成核对，这次的修改没有执行。</string>
+    <string name="mismatch_unverified">无法核对：读回的值和想改成的不一致。</string>
+    <string name="mismatch_changed_since_shown">设置在这期间有变化，下表已更新，请重新选择。</string>
+    <string name="mismatch_col_before">这次操作之前的值</string>
+    <string name="mismatch_col_wanted">想改成的值</string>
+    <string name="mismatch_col_actual">现在的实际值</string>
+    <string name="value_unknown">不知道</string>
+    <string name="mismatch_not_in_scope">这次没改，恢复时不动</string>
+    <string name="action_revert_pending">恢复到这次操作之前</string>
+    <string name="action_retry_revert">再试一次</string>
+    <string name="action_accept_current">接受当前配置</string>
+    <string name="action_redo_restore">重新做一次恢复</string>
+    <string name="failure_feedback_hint">可以点右上角菜单里的「复制诊断信息」，把内容反馈给我们。</string>
+    <string name="association_note">如果管理器提示\"关联 URL 与 App 不匹配\"一类错误，是那个 App 自身的问题，切换提供方解决不了。</string>
+    <string name="cleanup_hint">用完可以关闭无线调试和开发者选项，已保存的设置不受影响</string>
+    <string name="action_go_close">去关闭</string>
+    <string name="target_unavailable">刚才选的管理器已经不可用（可能被卸载或停用），没有做任何修改。请重新选择。</string>
+    <string name="no_backup">没有找到切换前的备份（可能卸载过本 App 或清除过数据）。可以在切换页点按「通行密钥提供方」一行，选回系统自带的管理器。</string>
+
+    <!-- 无线调试时间线：六步标题 -->
+    <string name="timeline_dev_options">开发者选项已打开</string>
+    <string name="timeline_wifi">已连接 Wi-Fi</string>
+    <string name="timeline_notifications">通知权限</string>
+    <string name="timeline_pair">配对</string>
+    <string name="timeline_connect">连接</string>
+    <string name="timeline_verify">验证</string>
+    <!-- 步骤标记的无障碍说明 -->
+    <string name="step_status_done">已完成</string>
+    <string name="step_status_current">当前步骤</string>
+    <string name="step_status_attention">需要留意</string>
+    <string name="step_status_pending">未开始</string>
+    <!-- 无线调试时间线：各步说明和按钮 -->
+    <string name="timeline_notifications_hint">允许通知后，可以直接在通知里输入配对码；不允许也能继续，但只能手动输入</string>
+    <string name="timeline_notifications_channel_blocked">「无线调试配对」这一类通知被关闭了，通知里不会出现配对码输入框</string>
+    <string name="xiaomi_pairing_tip">MIUI / HyperOS 需要在「设置 → 通知管理 → 通知显示设置」把通知样式切到\"原生样式\"，才能在通知里输入配对码</string>
+    <string name="connect_failed_hint">没有连上。请确认已打开无线调试，再点「已打开，继续」</string>
+    <string name="verify_reading">正在读取当前设置…</string>
+    <string name="action_retry_read">重试读取</string>
+    <string name="status_read_failed_hint">已连接，但读取当前设置失败：%s</string>
+    <string name="auth_dev_options">先打开开发者选项：在「关于手机」里连续点击「版本号」7 次（小米手机点「OS 版本」）</string>
+    <string name="auth_open_device_info">打开关于手机</string>
+    <string name="auth_connect_wifi">无线调试需要连接 Wi-Fi，请先连上任意 Wi-Fi</string>
+    <string name="auth_open_wifi">打开 Wi-Fi 设置</string>
+    <string name="auth_pair_steps">1. 点下面的按钮开始配对\n2. 在开发者选项里打开「无线调试」，点「使用配对码配对设备」\n3. 在弹出的通知里输入配对码</string>
+    <string name="auth_start_pairing">开始配对</string>
+    <string name="auth_open_developer_options">打开开发者选项</string>
+    <string name="auth_pairing_searching">正在等待配对…请去无线调试里点「使用配对码配对设备」</string>
+    <string name="auth_pairing_awaiting_code">已找到配对入口，请在通知里输入配对码</string>
+    <string name="auth_pairing_paired">配对成功</string>
+    <string name="auth_manual_pair_title">手动输入</string>
+    <string name="auth_manual_pair_limit">没有通知权限时只能在这里手动输入。但离开无线调试页面后，系统通常会关闭配对窗口，配对码随即失效。建议先允许通知，再点「开始配对」在通知里输入；或者用分屏、小窗让配对窗口一直开着，再把端口和配对码填到这里。</string>
+    <string name="auth_manual_pair_limit_channel">「无线调试配对」这一类通知被关闭了，通知栏里不会出现配对码输入框，只能在这里手动输入。但离开无线调试页面后，系统通常会关闭配对窗口，配对码随即失效。建议先重新开启这类通知，再点「开始配对」；或者用分屏、小窗让配对窗口一直开着，再把端口和配对码填到这里。</string>
+    <string name="auth_enable_pairing_channel">去开启这类通知</string>
+    <string name="auth_pairing_awaiting_code_manual">已找到配对入口。通知不可用，请在下面手动输入配对码</string>
+    <string name="auth_allow_notifications">去允许通知</string>
+    <string name="auth_pairing_port">配对端口</string>
+    <string name="auth_pairing_code">配对码</string>
+    <string name="auth_manual_pair_submit">配对</string>
+    <string name="auth_enable_wireless">请在开发者选项里打开「无线调试」</string>
+    <string name="auth_go_enable">去打开</string>
+    <string name="auth_continue">已打开，继续</string>
+    <string name="auth_manual_port_title">手动输入端口</string>
+    <string name="auth_manual_port_hint">填无线调试页面里「IP 地址和端口」冒号后面的数字</string>
+    <string name="auth_connect_port">端口</string>
+    <string name="auth_manual_port_submit">连接</string>
+
+    <!-- 配对通知 -->
+    <string name="pairing_channel_name">无线调试配对</string>
+    <string name="pairing_searching">正在等待配对…请在无线调试里点「使用配对码配对设备」</string>
+    <string name="pairing_found">已找到配对入口，请在这里输入配对码</string>
+    <string name="pairing_enter_code">输入配对码</string>
+    <string name="pairing_code_hint">6 位配对码</string>
+    <string name="pairing_in_progress">正在配对…</string>
+    <string name="pairing_success">配对成功，请回到 App 继续</string>
+    <string name="pairing_failed">配对失败：%s</string>
+    <string name="pairing_timeout">等待超时，请回到 App 重新开始配对</string>
+    <string name="pairing_restart_needed">请回到 App 重新开始配对</string>
+
+    <!-- 设置、关于与检查更新 -->
+    <string name="action_open_shizuku">打开 Shizuku</string>
+    <string name="settings_title">设置</string>
+    <string name="settings_theme">主题</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
+    <string name="about_title">关于</string>
+    <string name="about_version">版本 %s</string>
+    <string name="about_source">源代码</string>
+    <string name="about_license">开源许可</string>
+    <string name="license_name">GPL-3.0</string>
+    <string name="action_check_update">检查更新</string>
+    <string name="action_open_releases">打开发布页</string>
+    <string name="action_download">去下载</string>
+    <string name="open_url_failed">没有能打开这个链接的应用</string>
+    <string name="update_checking">正在检查更新…</string>
+    <string name="update_current">已是最新版本</string>
+    <string name="update_available">发现新版本 %s</string>
+    <string name="update_offline">连不上 GitHub，请检查网络后重试</string>
+    <string name="update_not_found">找不到发布信息</string>
+    <string name="update_rate_limited">请求太频繁，请稍后再试</string>
+    <string name="update_http_error">检查失败（HTTP %s）</string>
+    <string name="update_invalid_response">检查失败（返回内容不对）</string>
+    <string name="update_invalid_version">检查失败（无法识别版本标签）</string>
+    <string name="failure_settle_storage">无法保存上一次操作的核对结果，没有做新的修改。请检查存储空间后重试。</string>
+    <string name="failure_cannot_revert">这条记录没有操作之前的值，无法恢复到操作之前</string>
+    <string name="failure_record_storage">无法保存备份和本次操作的记录，没有做任何修改。请检查存储空间后重试。</string>
+    <string name="failure_accept_storage">无法保存，请检查存储空间后重试。</string>
+    <!-- 同名或同一应用有多个服务时，名称后缀用的括号 -->
+    <string name="name_suffix_open">（</string>
+    <string name="name_suffix_close">）</string>
+    <string name="name_list_separator">、</string>
+</resources>

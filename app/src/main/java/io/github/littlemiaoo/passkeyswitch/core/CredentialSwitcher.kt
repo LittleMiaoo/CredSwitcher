@@ -22,7 +22,7 @@ sealed interface OperationResult {
     /** 目标已是当前值，没有写入设置。 */
     data class NoChange(val snapshot: CredentialSnapshot) : OperationResult
 
-    data class Failed(val cause: String, val rollback: RollbackResult) : OperationResult
+    data class Failed(val cause: FailureCause, val rollback: RollbackResult) : OperationResult
 
     /** 写入后读不回来；待核对记录保留。 */
     data class Unverifiable(val record: ChangeRecord) : OperationResult
@@ -102,7 +102,7 @@ class CredentialSwitcher(
             val cleared = unsettled.withoutPending(unfinished, nothingChanged = true)
             if (!store.commit(cleared)) {
                 log.record("清除上一次操作的记录和撤销记录失败（写入存储失败）")
-                return finish(OperationResult.Failed(SETTLE_NOT_PERSISTED, RollbackResult.NotNeeded))
+                return finish(OperationResult.Failed(FailureCause.Message.SETTLE_NOT_PERSISTED, RollbackResult.NotNeeded))
             }
             return finish(OperationResult.ChangedElsewhere(current))
         }
@@ -161,7 +161,7 @@ class CredentialSwitcher(
         val pending = store.load().pending ?: return finish(OperationResult.NothingToCheck)
         if (!pending.canRevert) {
             log.record("记录（${pending.kind}）没有操作之前的值")
-            return finish(OperationResult.Failed(CANNOT_REVERT, RollbackResult.NotNeeded))
+            return finish(OperationResult.Failed(FailureCause.Message.CANNOT_REVERT, RollbackResult.NotNeeded))
         }
         val current = readOrFail() ?: return finish(lastReadFailure())
         // 只比较差异表列出的项；其余项撤回不碰，变了也不影响
@@ -224,7 +224,7 @@ class CredentialSwitcher(
         }
         if (store.commit(settled)) return null
         log.record("保存上一次操作的核对结果失败（写入存储失败）")
-        return OperationResult.Failed(SETTLE_NOT_PERSISTED, RollbackResult.NotNeeded)
+        return OperationResult.Failed(FailureCause.Message.SETTLE_NOT_PERSISTED, RollbackResult.NotNeeded)
     }
 
     // 备份已被 settle() 清掉时也返回 null：那次改动没有生效，系统就是备份时的值
@@ -279,7 +279,7 @@ class CredentialSwitcher(
                 val cause = e.summary()
                 log.record("写入 ${change.key.settingName} 失败：$cause")
                 if (e is ChannelLostException) reconnect()
-                return OperationResult.Failed(cause, rollback(attempted, record))
+                return OperationResult.Failed(FailureCause.Raw(cause), rollback(attempted, record))
             }
         }
         return null
@@ -343,7 +343,7 @@ class CredentialSwitcher(
         null
     }
 
-    private fun lastReadFailure() = OperationResult.Failed(readFailure, RollbackResult.NotNeeded)
+    private fun lastReadFailure() = OperationResult.Failed(FailureCause.Raw(readFailure), RollbackResult.NotNeeded)
 
     private suspend fun readWithRetry(label: String): CredentialSnapshot {
         lateinit var last: Exception
@@ -386,7 +386,7 @@ class CredentialSwitcher(
     private fun notPersisted(): OperationResult.Failed {
         log.record("无法保存备份和本次操作的记录（写入存储失败）")
         return OperationResult.Failed(
-            "无法保存备份和本次操作的记录，没有做任何修改。请检查存储空间后重试。",
+            FailureCause.Message.RECORD_NOT_PERSISTED,
             RollbackResult.NotNeeded,
         )
     }
@@ -403,7 +403,7 @@ class CredentialSwitcher(
             "结果：" + when (result) {
                 is OperationResult.Verified -> "已核对（${result.kind}）"
                 is OperationResult.NoChange -> "已经是目标值，没有修改"
-                is OperationResult.Failed -> "失败（${result.cause}）；撤回：${result.rollback.describe()}"
+                is OperationResult.Failed -> "失败（${result.cause.diagnostic}）；撤回：${result.rollback.describe()}"
                 is OperationResult.Unverifiable -> "无法核对（读不回）"
                 is OperationResult.Mismatch ->
                     "不一致（${result.conflict.record.kind}）" +
@@ -447,8 +447,6 @@ class CredentialSwitcher(
     private fun Exception.summary(): String = "${javaClass.simpleName}: ${message.orEmpty()}"
 
     private companion object {
-        const val SETTLE_NOT_PERSISTED = "无法保存上一次操作的核对结果，没有做新的修改。请检查存储空间后重试。"
-        const val CANNOT_REVERT = "这条记录没有操作之前的值，无法恢复到操作之前"
         const val UNDO_DROPPED = "撤回的是没核对通过的改动，更早的撤销记录一并作废"
     }
 }

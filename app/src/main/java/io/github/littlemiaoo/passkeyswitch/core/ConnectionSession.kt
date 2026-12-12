@@ -137,7 +137,7 @@ class ConnectionSession(
         }
     }
 
-    fun onForeground() {
+    fun onForeground(reconnect: Boolean = true) {
         transition {
             if (closed) return@transition
             inBackground = false
@@ -146,7 +146,7 @@ class ConnectionSession(
             if (deferredDisconnect == DisconnectReason.BACKGROUND) deferredDisconnect = null
             if (channel != null) {
                 restartIdleTimer()
-            } else if (attempt == null && lastDisconnect == DisconnectReason.BACKGROUND) {
+            } else if (reconnect && attempt == null && lastDisconnect == DisconnectReason.BACKGROUND) {
                 // IDLE、LOST 只在下一次操作前重连
                 lastConnectedKind?.let { startAttempt(it, lastConnectedPort, silent = true) }
             }

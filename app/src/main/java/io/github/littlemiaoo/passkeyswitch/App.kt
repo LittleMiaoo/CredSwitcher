@@ -13,8 +13,10 @@ import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsLog
 import io.github.littlemiaoo.passkeyswitch.shizuku.ShizukuAvailability
 import io.github.littlemiaoo.passkeyswitch.shizuku.ShizukuChannelOpener
 import io.github.littlemiaoo.passkeyswitch.core.ConfirmedStateStore
+import io.github.littlemiaoo.passkeyswitch.core.ThemePreferences
 import io.github.littlemiaoo.passkeyswitch.system.PrefsKeyValueFile
 import io.github.littlemiaoo.passkeyswitch.system.ProviderRepository
+import io.github.littlemiaoo.passkeyswitch.system.ReleaseCheck
 import io.github.littlemiaoo.passkeyswitch.ui.MainViewModel
 
 class PasskeySwitchApp : Application() {
@@ -27,6 +29,8 @@ class AppContainer(context: Context) {
 
     // 整个进程只能有这一个实例
     private val store = ConfirmedStateStore(PrefsKeyValueFile(appContext))
+    private val themePreferences = ThemePreferences(PrefsKeyValueFile(appContext, "appearance"))
+    private val releaseCheck = ReleaseCheck(BuildConfig.VERSION_NAME)
 
     val viewModelFactory: ViewModelProvider.Factory = viewModelFactory {
         initializer {
@@ -40,6 +44,8 @@ class AppContainer(context: Context) {
                 isPaired = { PairingStateHolder.isPaired(appContext) },
                 clock = System::currentTimeMillis,
                 hooks = BuildVariantHooksImpl,
+                themePreferences = themePreferences,
+                checkForUpdate = { BuildVariantHooksImpl.checkForUpdate(releaseCheck::check) },
                 startPairing = { port, code -> PairingService.start(appContext, port, code) },
                 stopPairing = { PairingService.stop(appContext) },
             )

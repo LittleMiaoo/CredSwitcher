@@ -48,6 +48,11 @@ android {
         aidl = true
         buildConfig = true
     }
+
+    androidResources {
+        localeFilters += listOf("en", "zh-rCN")
+        generateLocaleConfig = true
+    }
 }
 
 dependencies {

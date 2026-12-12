@@ -38,6 +38,7 @@ import io.github.littlemiaoo.passkeyswitch.R
 class MainActions(
     val onSelectTab: (Tab) -> Unit,
     val onRefresh: () -> Unit,
+    val onSettings: () -> Unit,
     val onCopyDiagnostics: () -> Unit,
     // 为 null 时隐藏「反馈问题」入口
     val onFeedback: (() -> Unit)?,
@@ -101,6 +102,13 @@ private fun ExpressiveTopHeader(state: MainUiState, actions: MainActions, debugM
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.settings_title)) },
+                                onClick = {
+                                    menuOpen = false
+                                    actions.onSettings()
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_copy_diagnostics)) },
                                 onClick = {
                                     menuOpen = false
@@ -118,7 +126,7 @@ private fun ExpressiveTopHeader(state: MainUiState, actions: MainActions, debugM
                             }
                             debugMenu.forEach { item ->
                                 DropdownMenuItem(
-                                    text = { Text(item.label, style = MaterialTheme.typography.bodySmall) },
+                                    text = { Text(stringResource(item.label), style = MaterialTheme.typography.bodySmall) },
                                     onClick = {
                                         menuOpen = false
                                         item.onClick()

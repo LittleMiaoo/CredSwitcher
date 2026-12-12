@@ -57,6 +57,9 @@ fun unifyCandidates(
         .sortedBy { it.appLabel }
 }
 
+/** 括号随界面语言变化，半角左括号前带空格。 */
+data class NameBrackets(val open: String, val close: String)
+
 /** 包内有多个服务时加后缀区分。 */
 fun providerDisplayName(
     appLabel: String?,
@@ -64,20 +67,21 @@ fun providerDisplayName(
     className: String,
     packageName: String,
     packageHasMultipleServices: Boolean,
+    brackets: NameBrackets,
 ): String {
     val name = appLabel?.takeIf { it.isNotBlank() } ?: packageName
     if (!packageHasMultipleServices) return name
     val suffix = serviceLabel?.takeIf { it.isNotBlank() && it != appLabel } ?: className.substringAfterLast('.')
-    return "$name（$suffix）"
+    return "$name${brackets.open}$suffix${brackets.close}"
 }
 
 /** 保证列表里没有完全相同的名称。 */
-fun distinctDisplayNames(entries: List<ProviderEntry>): List<ProviderEntry> {
+fun distinctDisplayNames(entries: List<ProviderEntry>, brackets: NameBrackets): List<ProviderEntry> {
     fun List<ProviderEntry>.renameDuplicates(suffixOf: (ProviderEntry, List<ProviderEntry>) -> String): List<ProviderEntry> {
         val groups = groupBy { it.displayName }
         return map { entry ->
             val group = groups.getValue(entry.displayName)
-            if (group.size == 1) entry else entry.copy(displayName = entry.displayName.withSuffix(suffixOf(entry, group)))
+            if (group.size == 1) entry else entry.copy(displayName = entry.displayName.withSuffix(suffixOf(entry, group), brackets))
         }
     }
     return entries
@@ -88,5 +92,9 @@ fun distinctDisplayNames(entries: List<ProviderEntry>): List<ProviderEntry> {
         .renameDuplicates { entry, _ -> entry.component.flatten() }
 }
 
-private fun String.withSuffix(suffix: String): String =
-    if (endsWith("）")) dropLast(1) + "·" + suffix + "）" else "$this（$suffix）"
+private fun String.withSuffix(suffix: String, brackets: NameBrackets): String =
+    if (endsWith(brackets.close)) {
+        removeSuffix(brackets.close) + "·" + suffix + brackets.close
+    } else {
+        this + brackets.open + suffix + brackets.close
+    }

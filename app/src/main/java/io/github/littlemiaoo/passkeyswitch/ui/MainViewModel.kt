@@ -16,6 +16,7 @@ import io.github.littlemiaoo.passkeyswitch.core.DeviceInfo
 import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsLog
 import io.github.littlemiaoo.passkeyswitch.core.DiagnosticsReport
 import io.github.littlemiaoo.passkeyswitch.core.DisconnectReason
+import io.github.littlemiaoo.passkeyswitch.core.FailureCause
 import io.github.littlemiaoo.passkeyswitch.core.OperationResult
 import io.github.littlemiaoo.passkeyswitch.core.PersistedState
 import io.github.littlemiaoo.passkeyswitch.core.PrivilegedSettings
@@ -26,6 +27,8 @@ import io.github.littlemiaoo.passkeyswitch.core.RollbackResult
 import io.github.littlemiaoo.passkeyswitch.core.ShizukuState
 import io.github.littlemiaoo.passkeyswitch.core.StateStore
 import io.github.littlemiaoo.passkeyswitch.core.StepStatus
+import io.github.littlemiaoo.passkeyswitch.core.ThemePreference
+import io.github.littlemiaoo.passkeyswitch.core.ThemePreferences
 import io.github.littlemiaoo.passkeyswitch.core.TimelineEntry
 import io.github.littlemiaoo.passkeyswitch.core.TimelineStep
 import io.github.littlemiaoo.passkeyswitch.core.UnifyCandidate
@@ -33,9 +36,12 @@ import io.github.littlemiaoo.passkeyswitch.core.WirelessInputs
 import io.github.littlemiaoo.passkeyswitch.core.acceptPendingChange
 import io.github.littlemiaoo.passkeyswitch.core.unifyCandidates
 import io.github.littlemiaoo.passkeyswitch.core.wirelessTimeline
+import io.github.littlemiaoo.passkeyswitch.system.UpdateResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -46,6 +52,8 @@ import java.time.ZoneId
 enum class UserAction { READ, PASSKEY, AUTOFILL, UNIFY, UNDO, RESTORE, RECHECK, REVERT, ACCEPT }
 
 enum class Tab { CONNECT, SWITCH }
+
+enum class Screen { MAIN, SETTINGS, ABOUT }
 
 /** 一次性提示，显示后必须调用 [MainViewModel.onNoticeShown] 清掉。 */
 enum class Notice {
@@ -61,6 +69,10 @@ enum class Notice {
 
 data class MainUiState(
     val tab: Tab = Tab.CONNECT,
+    val screen: Screen = Screen.MAIN,
+    val theme: ThemePreference = ThemePreference.SYSTEM,
+    val checkingForUpdate: Boolean = false,
+    val updateResult: UpdateResult? = null,
     val connection: ConnectionState = ConnectionState.Disconnected,
     val shizuku: ShizukuState = ShizukuState.UNAVAILABLE,
     val shizukuInstalled: Boolean = false,
@@ -90,7 +102,7 @@ data class MainUiState(
     val restorePreview: RestorePreview? = null,
     val restorePreviewChanged: Boolean = false,
     // 断开、新建连接、发起读取或读到快照时清零
-    val connectVerifyFailure: String? = null,
+    val connectVerifyFailure: FailureCause? = null,
 )
 
 /**
@@ -107,6 +119,8 @@ class MainViewModel(
     isPaired: () -> Boolean,
     private val clock: () -> Long,
     hooks: BuildVariantHooks,
+    private val themePreferences: ThemePreferences,
+    private val checkForUpdate: suspend () -> UpdateResult,
     // 给了端口和配对码就直接配对
     private val startPairing: (port: Int?, code: String?) -> Unit = { _, _ -> },
     private val stopPairing: () -> Unit = {},
@@ -115,7 +129,7 @@ class MainViewModel(
 ) : ViewModel() {
     private val session = ConnectionSession(channels, hooks::decorate, viewModelScope, log, backgroundGraceMs, idleTimeoutMs)
 
-    private val mutableState = MutableStateFlow(MainUiState())
+    private val mutableState = MutableStateFlow(MainUiState(theme = themePreferences.load()))
     val state: StateFlow<MainUiState> = mutableState
 
     // 内容在点击时就固定；previewed 是用户当时看到的值，RESTORE 时为 null 表示预览
@@ -147,6 +161,13 @@ class MainViewModel(
     // VM 在 Activity 启动过程中创建，所以初值为 true；只在主线程读写
     private var inForeground = true
 
+    private var updateJob: Job? = null
+
+    // 打开管理器后确实进入过后台，才在下次回前台时跳过重连
+    private var awaitingShizukuDeparture = false
+    private var shizukuDepartureTimeout: Job? = null
+    private var returningFromShizuku = false
+
     init {
         refreshProviders()
         viewModelScope.launch { followConnection() }
@@ -160,6 +181,74 @@ class MainViewModel(
     fun selectTab(tab: Tab) {
         startupWindowOpen = false
         update { it.copy(tab = tab) }
+    }
+
+    fun openSettings() {
+        startupWindowOpen = false
+        // 不清掉的话，返回后会再弹一次已经看过的提示
+        update { it.copy(screen = Screen.SETTINGS, notice = null) }
+    }
+
+    fun openAbout() {
+        update { it.copy(screen = Screen.ABOUT) }
+    }
+
+    fun goBack() {
+        when (state.value.screen) {
+            Screen.ABOUT -> {
+                updateJob?.cancel()
+                updateJob = null
+                update { it.copy(screen = Screen.SETTINGS, checkingForUpdate = false) }
+            }
+            Screen.SETTINGS -> update { it.copy(screen = Screen.MAIN) }
+            Screen.MAIN -> Unit
+        }
+    }
+
+    fun selectTheme(theme: ThemePreference) {
+        update { it.copy(theme = theme) }
+        themePreferences.save(theme)
+    }
+
+    fun onCheckForUpdate() {
+        if (state.value.screen != Screen.ABOUT || state.value.checkingForUpdate) return
+        update { it.copy(checkingForUpdate = true) }
+        updateJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val result = checkForUpdate()
+            ensureActive()
+            updateJob = null
+            update { it.copy(checkingForUpdate = false, updateResult = result) }
+        }
+        updateJob?.start()
+    }
+
+    fun onOpenShizuku(launchManager: () -> Boolean) {
+        startupWindowOpen = false
+        if (!launchManager()) {
+            onShizukuLaunchStayedInForeground()
+            return
+        }
+        if (state.value.guideOpen) closeGuide()
+        awaitingShizukuDeparture = true
+        shizukuDepartureTimeout?.cancel()
+        shizukuDepartureTimeout = viewModelScope.launch {
+            // 管理器入口可能立即结束，系统不派发焦点或生命周期变化
+            delay(2_000)
+            awaitingShizukuDeparture = false
+            shizukuDepartureTimeout = null
+        }
+    }
+
+    /** 不能在 Activity.onUserInteraction 里调用：打开管理器时系统会在 onPause 之前先调它，标记会被提前清掉。 */
+    fun onShizukuLaunchStayedInForeground() {
+        awaitingShizukuDeparture = false
+        onPaused()
+    }
+
+    /** 新窗口接管后不再计时，等 Activity 停止或重新恢复才能确认是否真的进入后台。 */
+    fun onPaused() {
+        shizukuDepartureTimeout?.cancel()
+        shizukuDepartureTimeout = null
     }
 
     /** 只在未连接时有效。 */
@@ -224,7 +313,11 @@ class MainViewModel(
     /** Shizuku 的 binder 在进程启动后才异步送达，也可能中途断开。 */
     fun onShizukuChanged() {
         val now = shizukuState()
-        update { it.copy(shizuku = now, shizukuInstalled = shizukuInstalled()) }
+        val installed = shizukuInstalled()
+        update {
+            val failure = if (now == it.shizuku && installed == it.shizukuInstalled) it.shizukuFailure else null
+            it.copy(shizuku = now, shizukuInstalled = installed, shizukuFailure = failure)
+        }
         if (now == ShizukuState.READY && inStartupWindow()) startupConnect(ChannelKind.SHIZUKU)
     }
 
@@ -243,11 +336,15 @@ class MainViewModel(
 
     fun onForeground() {
         inForeground = true
-        session.onForeground()
+        val reconnect = !returningFromShizuku
+        returningFromShizuku = false
+        session.onForeground(reconnect = reconnect)
     }
 
-    fun onBackground() {
+    fun onBackground(changingConfigurations: Boolean = false) {
         inForeground = false
+        returningFromShizuku = awaitingShizukuDeparture && !changingConfigurations
+        onShizukuLaunchStayedInForeground()
         session.onBackground()
     }
 
@@ -474,9 +571,15 @@ class MainViewModel(
     private fun onConnectFinished(kind: ChannelKind, result: ChannelOpenResult) {
         // 连上后的收尾统一由 followConnection 处理
         if (result is ChannelOpenResult.Ready) return
+        if (kind == ChannelKind.SHIZUKU) {
+            // 记录失败时的实际状态，之后据此判断原因是否过时
+            val now = shizukuState()
+            val installed = shizukuInstalled()
+            update { it.copy(shizuku = now, shizukuInstalled = installed, shizukuFailure = result) }
+            return
+        }
         update { state ->
             when {
-                kind == ChannelKind.SHIZUKU -> state.copy(shizukuFailure = result)
                 // 需要配对由时间线的配对步骤处理，不算连接失败
                 result == ChannelOpenResult.NeedsPairing -> state.copy(wirelessFailure = result)
                 else -> state.copy(wirelessFailure = result, connectFailures = state.connectFailures + 1)
@@ -535,7 +638,10 @@ class MainViewModel(
             throw e
         } catch (e: Exception) {
             log.record("操作异常：${e.javaClass.simpleName}: ${e.message.orEmpty()}")
-            OperationResult.Failed("${e.javaClass.simpleName}: ${e.message.orEmpty()}", RollbackResult.NotNeeded)
+            OperationResult.Failed(
+                FailureCause.Raw("${e.javaClass.simpleName}: ${e.message.orEmpty()}"),
+                RollbackResult.NotNeeded,
+            )
         }
         return Outcome(result, snapshot ?: result?.snapshotOrNull())
     }
@@ -651,7 +757,7 @@ class MainViewModel(
         val persisted = store.load()
         update {
             it.copy(
-                result = if (accepted) null else OperationResult.Failed(ACCEPT_NOT_PERSISTED, RollbackResult.NotNeeded),
+                result = if (accepted) null else OperationResult.Failed(FailureCause.Message.ACCEPT_NOT_PERSISTED, RollbackResult.NotNeeded),
                 resultAction = UserAction.ACCEPT,
             ).synced(persisted)
         }
@@ -664,7 +770,6 @@ class MainViewModel(
     )
 
     private companion object {
-        const val ACCEPT_NOT_PERSISTED = "无法保存，请检查存储空间后重试。"
         const val GUIDE_CLOSE_DELAY_MS = 2_000L
     }
 }

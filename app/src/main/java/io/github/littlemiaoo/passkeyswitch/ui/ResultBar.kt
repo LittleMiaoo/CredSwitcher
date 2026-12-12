@@ -146,7 +146,7 @@ private fun LineWithAction(icon: Int, text: String, action: String?, enabled: Bo
 @Composable
 private fun FailedContent(action: UserAction?, result: OperationResult.Failed, names: SettingNames) {
     TitleWithIcon(R.drawable.ic_error, failedTitle(action))
-    Text(result.cause, style = MaterialTheme.typography.bodySmall)
+    Text(result.cause.localizedText(), style = MaterialTheme.typography.bodySmall)
     when (val rollback = result.rollback) {
         RollbackResult.NotNeeded -> Unit
         RollbackResult.Succeeded -> Text(stringResource(R.string.rollback_succeeded))

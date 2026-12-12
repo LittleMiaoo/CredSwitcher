@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.littlemiaoo.passkeyswitch.R
+import io.github.littlemiaoo.passkeyswitch.adb.PairingFailure
 import io.github.littlemiaoo.passkeyswitch.adb.PairingState
 import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
 import io.github.littlemiaoo.passkeyswitch.core.StepStatus
@@ -148,7 +150,11 @@ fun TimelineGuide(
 
                                 TimelineStep.CONNECT -> {
                                     Text(stringResource(R.string.auth_enable_wireless), style = MaterialTheme.typography.bodySmall)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    // 窄屏放不下两个按钮时整个换行，避免文字被挤断
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
                                         Button(onClick = actions.onOpenDeveloperSettings) {
                                             Text(stringResource(R.string.auth_go_enable))
                                         }
@@ -335,7 +341,7 @@ private fun Hint(text: String) = Text(
 private fun PairStep(pairing: PairingState, notifications: PairingNotifications, actions: TimelineActions) {
     val notificationsAllowed = notifications == PairingNotifications.USABLE
     Text(stringResource(R.string.auth_pair_steps))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Button(onClick = actions.onStartPairing) { Text(stringResource(R.string.auth_start_pairing)) }
         OutlinedButton(onClick = actions.onOpenDeveloperSettings) {
             Text(stringResource(R.string.auth_open_developer_options))
@@ -350,7 +356,13 @@ private fun PairStep(pairing: PairingState, notifications: PairingNotifications,
         )
         PairingState.Pairing -> stringResource(R.string.pairing_in_progress)
         PairingState.Paired -> stringResource(R.string.auth_pairing_paired)
-        is PairingState.Failed -> stringResource(R.string.pairing_failed, pairing.message)
+        is PairingState.Failed -> stringResource(
+            R.string.pairing_failed,
+            when (val cause = pairing.cause) {
+                is PairingFailure.Known -> stringResource(cause.text)
+                is PairingFailure.Raw -> cause.message
+            },
+        )
     }
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 

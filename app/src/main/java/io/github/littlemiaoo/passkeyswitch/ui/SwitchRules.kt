@@ -61,12 +61,12 @@ fun displayNameOf(entries: List<ProviderEntry>, raw: SettingValue): String? {
 }
 
 /** 系统设置可能把同一应用的多个组件一起写成首选，所以要支持多项。 */
-fun primaryNameOf(entries: List<ProviderEntry>, value: SettingValue): String? {
+fun primaryNameOf(entries: List<ProviderEntry>, value: SettingValue, separator: String): String? {
     val tokens = value.tokens()
     if (tokens.isEmpty()) return displayNameOf(entries, value)
     return tokens.mapNotNull { displayNameOf(entries, SettingValue.Present(it)) }
         .distinct()
-        .joinToString("、")
+        .joinToString(separator)
         .ifEmpty { null }
 }
 
