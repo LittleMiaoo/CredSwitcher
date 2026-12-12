@@ -14,7 +14,7 @@ class DiagnosticsReportTest {
 
     @Test fun formatsCompactReport() = assertEquals(
         """
-        [通行密钥切换 诊断] 1.0
+        [CredSwitcher 诊断] 1.0
         设备: Xiaomi 2509FPN0BC (Xiaomi)
         系统: OS4.0.3.0.WOMCNXM / OS4.0.3.0.WOMCNXM / Android 17 (API 37)
         通道: 无线调试

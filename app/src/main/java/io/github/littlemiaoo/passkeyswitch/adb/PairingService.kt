@@ -195,7 +195,7 @@ class PairingService : Service() {
         const val EXTRA_MANUAL_CODE = "manual_code"
         const val KEY_PAIRING_CODE = "pairing_code"
         // 只能用 ASCII：Kadb 2.1.5 按字符数而不是字节数截取名称，中文会变成乱码
-        const val DEVICE_NAME = "PasskeySwitch"
+        const val DEVICE_NAME = "CredSwitcher"
         const val CHANNEL_ID = "pairing"
         private const val NOTIFICATION_ID = 1
         private const val TIMEOUT_MS = 5 * 60 * 1000L

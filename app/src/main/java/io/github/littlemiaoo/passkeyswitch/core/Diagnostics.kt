@@ -54,7 +54,7 @@ object DiagnosticsReport {
             null -> "未授权"
         }
         val lines = mutableListOf(
-            "[通行密钥切换 诊断] ${device.appVersion}",
+            "[CredSwitcher 诊断] ${device.appVersion}",
             "设备: ${device.brand} ${device.model} (${device.manufacturer})",
             "系统: ${device.display} / ${device.incremental} / Android ${device.release} (API ${device.sdkInt})",
             "通道: $channelName",

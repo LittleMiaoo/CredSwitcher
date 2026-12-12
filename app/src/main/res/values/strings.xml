@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">通行密钥切换</string>
+    <string name="app_name">CredSwitcher</string>
 
     <!-- 两页框架 -->
-    <string name="main_title">通行密钥管理器切换</string>
+    <string name="main_title">CredSwitcher</string>
     <string name="tab_connect">连接</string>
     <string name="tab_switch">切换</string>
     <string name="action_more">更多</string>
