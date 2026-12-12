@@ -7,11 +7,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,39 +27,48 @@ import io.github.littlemiaoo.passkeyswitch.core.OperationResult
 import io.github.littlemiaoo.passkeyswitch.core.RollbackResult
 import io.github.littlemiaoo.passkeyswitch.core.get
 import io.github.littlemiaoo.passkeyswitch.core.metBy
+import io.github.littlemiaoo.passkeyswitch.ui.theme.LocalAppColors
 
 /** 只报告设置是否已核对，不声称通行密钥或密码填充一定可用。 */
 @Composable
 fun ResultBar(state: MainUiState, names: SettingNames, actions: SwitchActions, modifier: Modifier = Modifier) {
     val result = state.result ?: return
     val colors = MaterialTheme.colorScheme
-    val container = when (result) {
-        is OperationResult.Verified -> colors.primaryContainer
-        is OperationResult.Failed, is OperationResult.Unverifiable, is OperationResult.Mismatch -> colors.errorContainer
-        else -> colors.surfaceContainerHigh
+    val appColors = LocalAppColors.current
+    val (container, contentColor) = when (result) {
+        is OperationResult.Verified -> appColors.successContainer to appColors.onSuccessContainer
+        is OperationResult.Failed, is OperationResult.Unverifiable, is OperationResult.Mismatch ->
+            colors.errorContainer.copy(alpha = 0.72f) to colors.onErrorContainer
+        else -> colors.surfaceContainerHigh to colors.onSurface
     }
-    Card(modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = container)) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = container,
+        contentColor = contentColor,
+    ) {
         Column(
-            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (result) {
                 is OperationResult.Verified -> when (result.kind) {
                     ChangeKind.PASSKEY, ChangeKind.AUTOFILL, ChangeKind.UNIFY -> LineWithAction(
+                        icon = R.drawable.ic_check,
                         text = stringResource(R.string.result_change_verified),
                         action = if (undoOnResultBar(state)) stringResource(R.string.action_undo) else null,
                         enabled = canUseExisting(state),
                         onAction = actions.onUndo,
                     )
-                    ChangeKind.UNDO -> Text(stringResource(R.string.result_undo_verified))
-                    ChangeKind.RESTORE -> Text(stringResource(R.string.result_restore_verified))
-                    ChangeKind.REVERT -> Text(stringResource(R.string.result_revert_verified))
+                    ChangeKind.UNDO -> LineWithIcon(R.drawable.ic_check, stringResource(R.string.result_undo_verified))
+                    ChangeKind.RESTORE -> LineWithIcon(R.drawable.ic_check, stringResource(R.string.result_restore_verified))
+                    ChangeKind.REVERT -> LineWithIcon(R.drawable.ic_check, stringResource(R.string.result_revert_verified))
                 }
 
                 is OperationResult.Failed -> FailedContent(state.resultAction, result, names)
 
                 is OperationResult.Unverifiable -> {
-                    Title(R.string.result_unverifiable)
+                    TitleWithIcon(R.drawable.ic_error, R.string.result_unverifiable)
                     Text(stringResource(R.string.recheck_hint))
                     FilledTonalButton(onClick = actions.onRecheck, enabled = !state.busy) {
                         Text(stringResource(R.string.action_recheck))
@@ -69,12 +78,13 @@ fun ResultBar(state: MainUiState, names: SettingNames, actions: SwitchActions, m
 
                 is OperationResult.Mismatch -> MismatchContent(result, names, state.busy, actions)
 
-                is OperationResult.NoChange -> Text(stringResource(R.string.result_no_change))
-                OperationResult.AlreadyRestored -> Text(stringResource(R.string.result_already_restored))
-                OperationResult.NothingToCheck -> Text(stringResource(R.string.result_nothing_to_check))
-                OperationResult.NothingToUndo -> Text(stringResource(R.string.result_nothing_to_undo))
-                is OperationResult.ChangedElsewhere -> Text(stringResource(R.string.result_changed_elsewhere))
-                is OperationResult.PrimaryWouldBreak -> Text(
+                is OperationResult.NoChange -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.result_no_change))
+                OperationResult.AlreadyRestored -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.result_already_restored))
+                OperationResult.NothingToCheck -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.result_nothing_to_check))
+                OperationResult.NothingToUndo -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.result_nothing_to_undo))
+                is OperationResult.ChangedElsewhere -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.result_changed_elsewhere))
+                is OperationResult.PrimaryWouldBreak -> LineWithIcon(
+                    R.drawable.ic_info,
                     stringResource(
                         if (state.resultAction == UserAction.UNDO) {
                             R.string.result_undo_breaks_primary
@@ -83,11 +93,12 @@ fun ResultBar(state: MainUiState, names: SettingNames, actions: SwitchActions, m
                         },
                     ),
                 )
-                OperationResult.TargetUnavailable -> Text(stringResource(R.string.target_unavailable))
-                OperationResult.NoBackup -> Text(stringResource(R.string.no_backup))
+                OperationResult.TargetUnavailable -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.target_unavailable))
+                OperationResult.NoBackup -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.no_backup))
                 // 正常由确认框显示，不会落到这里
-                is OperationResult.ConfirmRestore -> Text(stringResource(R.string.result_confirm_restore))
+                is OperationResult.ConfirmRestore -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.result_confirm_restore))
                 OperationResult.NotConnected -> LineWithAction(
+                    icon = R.drawable.ic_info,
                     text = stringResource(R.string.connect_first),
                     action = stringResource(R.string.action_go_connect),
                     enabled = true,
@@ -99,16 +110,42 @@ fun ResultBar(state: MainUiState, names: SettingNames, actions: SwitchActions, m
 }
 
 @Composable
-private fun LineWithAction(text: String, action: String?, enabled: Boolean, onAction: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text, Modifier.weight(1f))
+private fun LineWithIcon(icon: Int, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        IconBlock(
+            icon = icon,
+            size = 32.dp,
+            iconSize = 18.dp,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+            contentColor = androidx.compose.material3.LocalContentColor.current,
+        )
+        Text(text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun LineWithAction(icon: Int, text: String, action: String?, enabled: Boolean, onAction: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        IconBlock(
+            icon = icon,
+            size = 32.dp,
+            iconSize = 18.dp,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+            contentColor = androidx.compose.material3.LocalContentColor.current,
+        )
+        Text(
+            text,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+        )
         if (action != null) TextButton(onClick = onAction, enabled = enabled) { Text(action) }
     }
 }
 
 @Composable
 private fun FailedContent(action: UserAction?, result: OperationResult.Failed, names: SettingNames) {
-    Title(failedTitle(action))
+    TitleWithIcon(R.drawable.ic_error, failedTitle(action))
     Text(result.cause, style = MaterialTheme.typography.bodySmall)
     when (val rollback = result.rollback) {
         RollbackResult.NotNeeded -> Unit
@@ -151,7 +188,7 @@ private fun MismatchContent(result: OperationResult.Mismatch, names: SettingName
         result.blockedNewChange -> R.string.mismatch_blocked
         else -> R.string.mismatch_unverified
     }
-    Text(stringResource(title), fontWeight = FontWeight.SemiBold)
+    TitleWithIcon(R.drawable.ic_error, title)
     MismatchTable(result.conflict, names)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (result.conflict.record.canRevert) {
@@ -183,28 +220,42 @@ private fun MismatchContent(result: OperationResult.Mismatch, names: SettingName
 private fun MismatchTable(conflict: Conflict, names: SettingNames) {
     val unknown = stringResource(R.string.value_unknown)
     val notInScope = stringResource(R.string.mismatch_not_in_scope)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(R.string.mismatch_col_before, R.string.mismatch_col_wanted, R.string.mismatch_col_actual).forEach {
-                Text(stringResource(it), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
-            }
-        }
-        conflict.record.changes.forEach { change ->
-            val actual = conflict.actual[change.key]
-            val emphasized = !change.metBy(actual)
-            val (wanted, shown) = sideBySideNames(names, change.key, change.after, actual, emphasized)
-            Column {
-                Text(keyLabel(change.key), style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Cell(
-                        if (inRevertScope(conflict.record, change)) {
-                            change.before?.let { names.of(change.key, it) } ?: unknown
-                        } else {
-                            notInScope
-                        },
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(R.string.mismatch_col_before, R.string.mismatch_col_wanted, R.string.mismatch_col_actual).forEach {
+                    Text(
+                        stringResource(it),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Cell(wanted)
-                    Cell(shown, emphasized = emphasized)
+                }
+            }
+            conflict.record.changes.forEach { change ->
+                val actual = conflict.actual[change.key]
+                val emphasized = !change.metBy(actual)
+                val (wanted, shown) = sideBySideNames(names, change.key, change.after, actual, emphasized)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        keyLabel(change.key),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Cell(
+                            if (inRevertScope(conflict.record, change)) {
+                                change.before?.let { names.of(change.key, it) } ?: unknown
+                            } else {
+                                notInScope
+                            },
+                        )
+                        Cell(wanted)
+                        Cell(shown, emphasized = emphasized)
+                    }
                 }
             }
         }
@@ -222,4 +273,19 @@ private fun RowScope.Cell(text: String, emphasized: Boolean = false) {
 }
 
 @Composable
-private fun Title(id: Int) = Text(stringResource(id), style = MaterialTheme.typography.titleMedium)
+private fun TitleWithIcon(icon: Int, id: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        IconBlock(
+            icon = icon,
+            size = 32.dp,
+            iconSize = 18.dp,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+            contentColor = androidx.compose.material3.LocalContentColor.current,
+        )
+        Text(
+            stringResource(id),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}

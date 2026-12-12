@@ -586,6 +586,180 @@ class MainViewModelTest {
         assertEquals(Tab.CONNECT, vm.state.value.tab)
     }
 
+    @Test fun wirelessGuideStaysOpenBrieflyThenClosesAfterConnect() = scope.runTest {
+        val vm = viewModel()
+        vm.onWirelessInputsChanged(readyInputs)
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        // 验证完成后先不关闭，让用户看清完成状态
+        assertTrue(vm.state.value.guideOpen)
+        assertEquals(StepStatus.DONE, vm.statusOf(TimelineStep.CONNECT))
+        assertEquals(StepStatus.DONE, vm.statusOf(TimelineStep.VERIFY))
+        advanceTimeBy(1_999)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        advanceTimeBy(2)
+        runCurrent()
+        assertFalse(vm.state.value.guideOpen)
+    }
+
+    @Test fun disconnectDuringGuideCloseDelayCancelsAutoClose() = scope.runTest {
+        val vm = viewModel()
+        vm.onWirelessInputsChanged(readyInputs)
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        // 旧定时器要取消，不能误关之后重新打开的时间线
+        vm.onDisconnectClicked()
+        runCurrent()
+        assertFalse(vm.state.value.guideOpen)
+        vm.onWirelessInputsChanged(readyInputs.copy(paired = false))
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+    }
+
+    @Test fun wirelessGuideWaitsForSlowInitialReadBeforeTwoSecondDelay() = scope.runTest {
+        val readGate = CompletableDeferred<Unit>()
+        settings.readGate = readGate
+        val vm = viewModel()
+        vm.onWirelessInputsChanged(readyInputs)
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        // 首次读取没结束时，超过 2 秒也不收起
+        advanceTimeBy(2_500)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        assertEquals(StepStatus.CURRENT, vm.statusOf(TimelineStep.VERIFY))
+        // 读取完成后才开始倒计时
+        readGate.complete(Unit)
+        runCurrent()
+        assertEquals(StepStatus.DONE, vm.statusOf(TimelineStep.VERIFY))
+        assertTrue(vm.state.value.guideOpen)
+        advanceTimeBy(1_999)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        advanceTimeBy(2)
+        runCurrent()
+        assertFalse(vm.state.value.guideOpen)
+    }
+
+    @Test fun wirelessGuideStaysOpenOnReadFailureAndClosesAfterRetrySucceeds() = scope.runTest {
+        settings.readError = IllegalStateException("read failed")
+        val vm = viewModel()
+        vm.onWirelessInputsChanged(readyInputs)
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        assertTrue(vm.state.value.guideOpen)
+        assertEquals(StepStatus.CURRENT, vm.statusOf(TimelineStep.VERIFY))
+        assertTrue(vm.state.value.result is OperationResult.Failed)
+        // 读取失败时不自动收起
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        settings.readError = null
+        vm.onReadCurrentClicked()
+        runCurrent()
+        assertEquals(StepStatus.DONE, vm.statusOf(TimelineStep.VERIFY))
+        assertTrue(vm.state.value.guideOpen)
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertFalse(vm.state.value.guideOpen)
+    }
+
+    @Test fun manualCollapseDuringGuideDelayCancelsAutoClose() = scope.runTest {
+        val vm = viewModel()
+        vm.onWirelessInputsChanged(readyInputs)
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        // 手动收起后，旧定时器不能关掉重新打开的引导
+        vm.onGuideCancelled()
+        runCurrent()
+        assertFalse(vm.state.value.guideOpen)
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        vm.onDisconnectClicked()
+        vm.onWirelessInputsChanged(readyInputs.copy(paired = false))
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+    }
+
+    @Test fun reconnectClearsPreviousInitialReadFailureAfterAutoReadSucceeds() = scope.runTest {
+        settings.readError = IllegalStateException("first read failed")
+        val vm = viewModel()
+        vm.onWirelessInputsChanged(readyInputs)
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        assertEquals("IllegalStateException: first read failed", vm.state.value.connectVerifyFailure)
+        assertEquals(StepStatus.CURRENT, vm.statusOf(TimelineStep.VERIFY))
+        assertTrue(vm.state.value.guideOpen)
+        vm.onDisconnectClicked()
+        runCurrent()
+        assertNull(vm.state.value.connectVerifyFailure)
+        settings.readError = null
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        assertNull(vm.state.value.connectVerifyFailure)
+        assertNull(vm.state.value.result)
+        assertEquals(StepStatus.DONE, vm.statusOf(TimelineStep.VERIFY))
+        assertTrue(vm.state.value.guideOpen)
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertFalse(vm.state.value.guideOpen)
+    }
+
+    @Test fun wirelessInitialReadFailureWithPendingMismatchShowsConnectFailureAndUpdatesMismatchOnRetry() = scope.runTest {
+        val vm = viewModel()
+        vm.onWirelessInputsChanged(readyInputs)
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        advanceUntilIdle()
+        // 制造一次写后读回不一致
+        settings.readOverride = { key, value -> if (key == CredentialKey.PRIMARY) Unset else value }
+        vm.onPasskeyChosen(OP)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Mismatch)
+        assertTrue(vm.state.value.hasPending)
+        vm.onDisconnectClicked()
+        runCurrent()
+        settings.readOverride = null
+        settings.readError = IllegalStateException("read failed while pending")
+        vm.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(ChannelKind.WIRELESS_DEBUGGING), vm.state.value.connection)
+        assertTrue(vm.state.value.guideOpen)
+        assertEquals(StepStatus.CURRENT, vm.statusOf(TimelineStep.VERIFY))
+        assertEquals("IllegalStateException: read failed while pending", vm.state.value.connectVerifyFailure)
+        assertTrue(vm.state.value.result is OperationResult.Mismatch)
+        assertTrue(vm.state.value.hasPending)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(vm.state.value.guideOpen)
+        settings.readError = null
+        settings.stored[CredentialKey.PRIMARY] = Present(BW.flatten())
+        vm.onReadCurrentClicked()
+        runCurrent()
+        val updatedMismatch = vm.state.value.result as OperationResult.Mismatch
+        assertEquals(Present(BW.flatten()), updatedMismatch.conflict.actual.primary)
+        assertNull(vm.state.value.connectVerifyFailure)
+        assertEquals(StepStatus.DONE, vm.statusOf(TimelineStep.VERIFY))
+        assertTrue(vm.state.value.guideOpen)
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertFalse(vm.state.value.guideOpen)
+    }
+
     @Test fun twoConnectFailuresOfferManualPort() = scope.runTest {
         channels.next = { ChannelOpenResult.WirelessDebuggingUnavailable }
         val vm = viewModel()
@@ -1435,28 +1609,6 @@ class MainViewModelTest {
         assertFalse(vm.state.value.hasUndo)
     }
 
-    @Test fun otherEnabledCountExcludesPrimaryAndUninstalled() {
-        val gone = "com.example.gone/.Svc"
-        val current = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}:$gone"), Present(X.flatten()), Unset)
-        assertEquals(1, otherEnabledCount(current, fakeProviders))
-    }
-
-    @Test fun otherEnabledCountTreatsShortAndFullFormAsOne() {
-        val short = OP.packageName + "/." + OP.className.removePrefix(OP.packageName + ".")
-        val current = CredentialSnapshot(Present("$short:${OP.flatten()}:${X.flatten()}"), Present(X.flatten()), Unset)
-        assertEquals(1, otherEnabledCount(current, fakeProviders))
-    }
-
-    @Test fun otherEnabledCountWithPrimaryNoneCountsAllInstalledEnabled() {
-        val enabled = Present("${X.flatten()}:${OP.flatten()}")
-        assertEquals(2, otherEnabledCount(CredentialSnapshot(enabled, Present(""), Unset), fakeProviders))
-        assertEquals(2, otherEnabledCount(CredentialSnapshot(enabled, Unset, Unset), fakeProviders))
-    }
-
-    @Test fun otherEnabledCountIsZeroWhenEnabledUnset() {
-        assertEquals(0, otherEnabledCount(CredentialSnapshot(Unset, Present(X.flatten()), Unset), fakeProviders))
-    }
-
     @Test fun packageLineOnlyForInstalledSingleComponent() {
         assertEquals(OP.packageName, packageLineOf(fakeProviders, Present(OP.flatten())))
         assertNull(packageLineOf(fakeProviders, Unset))
@@ -1629,5 +1781,16 @@ class MainViewModelTest {
         )
         // 未安装的算 1 项；重复的无法解析片段按不同字符串算 1 项
         assertEquals(2, unlistedCount(current, rows3.only(OP)))
+    }
+
+    @Test fun manageOthersCountsMatchesPanelRowsAndUnlisted() {
+        val onlyUnlisted = CredentialSnapshot(Present("${X.flatten()}:gone.pkg/.Svc"), Present(X.flatten()), Unset)
+        assertEquals(ManageOthersCounts(listed = 0, unlisted = 1), manageOthersCounts(onlyUnlisted, fakeProviders))
+        val both = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}:gone.pkg/.Svc:bad"), Present(X.flatten()), Unset)
+        assertEquals(ManageOthersCounts(listed = 1, unlisted = 2), manageOthersCounts(both, fakeProviders))
+        val onlyListed = CredentialSnapshot(Present("${X.flatten()}:${OP.flatten()}"), Present(X.flatten()), Unset)
+        assertEquals(ManageOthersCounts(listed = 1, unlisted = 0), manageOthersCounts(onlyListed, fakeProviders))
+        val none = CredentialSnapshot(Present(X.flatten()), Present(X.flatten()), Unset)
+        assertEquals(ManageOthersCounts(listed = 0, unlisted = 0), manageOthersCounts(none, fakeProviders))
     }
 }

@@ -4,11 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -96,22 +99,33 @@ fun RestoreDialog(
 @Composable
 private fun RestoreRow(row: DiffRow, names: SettingNames) {
     val (current, target) = sideBySideNames(names, row.key, row.current, row.target, row.changes)
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            keyLabel(row.key),
-            style = MaterialTheme.typography.labelLarge,
-            color = if (row.changes) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (row.changes) {
+    val bg = if (row.changes) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = bg,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                stringResource(R.string.restore_value_change, current, target),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
+                keyLabel(row.key),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (row.changes) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(current, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
-                Tag(stringResource(R.string.restore_unchanged))
+            if (row.changes) {
+                Text(
+                    stringResource(R.string.restore_value_change, current, target),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(current, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
+                    Tag(stringResource(R.string.restore_unchanged))
+                }
             }
         }
     }

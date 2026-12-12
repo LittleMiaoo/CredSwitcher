@@ -60,12 +60,6 @@ fun displayNameOf(entries: List<ProviderEntry>, raw: SettingValue): String? {
     return entries.firstOrNull { it.component == component }?.displayName ?: component.packageName
 }
 
-/** 按组件去重，不计首选和未安装的组件。 */
-fun otherEnabledCount(current: CredentialSnapshot, providers: List<ProviderEntry>): Int {
-    val installed = providers.map { it.component }.toSet()
-    return (current.enabled.components() - current.primary.components()).count { it in installed }
-}
-
 /** 系统设置可能把同一应用的多个组件一起写成首选，所以要支持多项。 */
 fun primaryNameOf(entries: List<ProviderEntry>, value: SettingValue): String? {
     val tokens = value.tokens()
@@ -118,6 +112,17 @@ fun unlistedCount(current: CredentialSnapshot, rows: List<ProviderEntry>): Int {
     val components = tokens.mapNotNull(ComponentId::parse).toSet() - listed
     val unparsed = tokens.filter { ComponentId.parse(it) == null }.toSet()
     return components.size + unparsed.size
+}
+
+/** [unlisted] 是没有在面板里列出的已启用项。 */
+data class ManageOthersCounts(val listed: Int, val unlisted: Int)
+
+fun manageOthersCounts(current: CredentialSnapshot, providers: List<ProviderEntry>): ManageOthersCounts {
+    val rows = otherProviderRows(providers, current.primary)
+    return ManageOthersCounts(
+        listed = enabledAmong(rows, current.enabled).size,
+        unlisted = unlistedCount(current, rows),
+    )
 }
 
 data class ProviderToggles(val enable: Set<ComponentId>, val disable: Set<ComponentId>)

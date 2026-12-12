@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity() {
                                 onDisconnect = viewModel::onDisconnectClicked,
                                 onGoSwitch = { viewModel.selectTab(Tab.SWITCH) },
                                 onOpenDeveloperSettings = openDeveloperSettings,
+                                onRetryRead = viewModel::onReadCurrentClicked,
                                 timeline = TimelineActions(
                                     onOpenDeviceInfo = { open(SystemIntents.deviceInfoSettings()) },
                                     onOpenWifiSettings = { open(Intent(Settings.ACTION_WIFI_SETTINGS)) },
@@ -181,6 +182,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenDeveloperSettings = openDeveloperSettings,
                                     onContinue = { viewModel.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING) },
                                     onManualConnectPort = viewModel::onManualConnectPort,
+                                    onRetryVerify = viewModel::onReadCurrentClicked,
                                     onCancel = viewModel::onGuideCancelled,
                                 ),
                             ),

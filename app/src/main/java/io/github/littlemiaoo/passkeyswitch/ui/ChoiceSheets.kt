@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -36,10 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.littlemiaoo.passkeyswitch.R
 import io.github.littlemiaoo.passkeyswitch.core.ComponentId
@@ -49,6 +52,7 @@ import io.github.littlemiaoo.passkeyswitch.core.ProviderEntry
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue
 import io.github.littlemiaoo.passkeyswitch.core.UnifyCandidate
 import io.github.littlemiaoo.passkeyswitch.core.components
+import io.github.littlemiaoo.passkeyswitch.ui.theme.LocalAppColors
 import kotlinx.coroutines.launch
 
 enum class SwitchSheet { PASSKEY, AUTOFILL, UNIFY, OTHERS }
@@ -67,7 +71,11 @@ fun ChoiceSheet(sheet: SwitchSheet, state: MainUiState, actions: SwitchActions, 
         scope.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) onClose() }
     }
     val enabled = canPick(state)
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -95,7 +103,7 @@ fun ChoiceSheet(sheet: SwitchSheet, state: MainUiState, actions: SwitchActions, 
 @Composable
 private fun PasskeySheet(state: MainUiState, enabled: Boolean, onNone: () -> Unit, onChosen: (ProviderEntry) -> Unit) {
     SheetTitle(stringResource(R.string.label_passkey))
-    Column(Modifier.selectableGroup()) {
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SheetItem(
             icon = R.drawable.ic_key,
             title = stringResource(R.string.value_unset),
@@ -118,18 +126,26 @@ private fun PasskeySheet(state: MainUiState, enabled: Boolean, onNone: () -> Uni
             }
         }
     }
-    Text(
-        stringResource(R.string.association_note),
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Text(
+            stringResource(R.string.association_note),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
 private fun AutofillSheet(state: MainUiState, enabled: Boolean, onNone: () -> Unit, onChosen: (ProviderEntry) -> Unit) {
     SheetTitle(stringResource(R.string.label_autofill))
-    Column(Modifier.selectableGroup()) {
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SheetItem(
             icon = R.drawable.ic_password,
             title = stringResource(R.string.value_unset),
@@ -173,7 +189,7 @@ private fun UnifySheet(
         )
         return
     }
-    Column(Modifier.selectableGroup()) {
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         state.unifyCandidates.forEach { app ->
             val tag = unifyRowTag(app)
             SheetItem(
@@ -201,10 +217,10 @@ private fun UnifyConfirm(
     Row(
         Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         AppIcon(candidate.packageName)
-        Text(candidate.appLabel, style = MaterialTheme.typography.titleLarge)
+        Text(candidate.appLabel, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
     }
     if (candidate.providers.size > 1) {
         ComponentChoice(stringResource(R.string.unify_choose_passkey), candidate.providers, passkey, passkeyTags = true) {
@@ -217,13 +233,26 @@ private fun UnifyConfirm(
     val pickedPasskey = passkey
     val pickedAutofill = autofill
     if (pickedPasskey != null && pickedAutofill != null) {
-        Column(
-            Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
         ) {
-            Text(stringResource(R.string.unify_will_write), style = MaterialTheme.typography.titleSmall)
-            WriteTarget(stringResource(R.string.label_passkey), pickedPasskey)
-            WriteTarget(stringResource(R.string.label_autofill), pickedAutofill)
+            Column(
+                Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    stringResource(R.string.unify_will_write),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                WriteTarget(stringResource(R.string.label_passkey), pickedPasskey)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                WriteTarget(stringResource(R.string.label_autofill), pickedAutofill)
+            }
         }
     }
     Row(
@@ -255,7 +284,6 @@ private fun OthersSheet(
 ) {
     val baseline = remember { state.current }
     if (baseline == null) {
-        // 基线为 null 只出现在进程被回收后恢复面板时；直接关闭，不走收起动画，否则会被弹出动画打断，留下空面板
         LaunchedEffect(Unit) { onNoBaseline() }
         return
     }
@@ -273,13 +301,17 @@ private fun OthersSheet(
         },
     )
     if (rows.isEmpty()) SheetNote(stringResource(R.string.others_empty))
+    Spacer(Modifier.height(6.dp))
     val canOpenMore = canTurnOn(rows, draft)
-    rows.forEach { entry ->
-        val on = entry.component in draft
-        ToggleItem(entry, checked = on, enabled = enabled && (on || canOpenMore)) { checked ->
-            draft = if (checked) draft + entry.component else draft - entry.component
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        rows.forEach { entry ->
+            val on = entry.component in draft
+            ToggleItem(entry, checked = on, enabled = enabled && (on || canOpenMore)) { checked ->
+                draft = if (checked) draft + entry.component else draft - entry.component
+            }
         }
     }
+    Spacer(Modifier.height(4.dp))
     if (!canOpenMore) SheetNote(stringResource(R.string.others_limit, MAX_OTHER_PROVIDERS))
     val unlisted = unlistedCount(baseline, rows)
     if (unlisted > 0) SheetNote(stringResource(R.string.others_unlisted, unlisted))
@@ -287,7 +319,7 @@ private fun OthersSheet(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
     ) {
         TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
@@ -300,37 +332,46 @@ private fun OthersSheet(
 @Composable
 private fun ToggleItem(entry: ProviderEntry, checked: Boolean, enabled: Boolean, onToggle: (Boolean) -> Unit) {
     val dim = Modifier.alpha(if (enabled) 1f else DISABLED_ALPHA)
-    Row(
-        Modifier
+    Surface(
+        modifier = Modifier
             .fillMaxWidth()
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onToggle)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(16.dp)),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        AppIcon(entry.component.packageName, dim)
-        Column(
+        Row(
             Modifier
-                .weight(1f)
-                .then(dim),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .fillMaxWidth()
+                .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onToggle)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(entry.displayName, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                entry.component.packageName,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(2.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            AppIcon(entry.component.packageName, dim)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .then(dim),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                PasskeyTag(entry.passkey)
-                if (entry.isSystem) Tag(stringResource(R.string.provider_system_tag))
+                Text(entry.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text(
+                    entry.component.packageName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(2.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PasskeyTag(entry.passkey)
+                    if (entry.isSystem) Tag(stringResource(R.string.provider_system_tag))
+                }
             }
+            Switch(checked = checked, onCheckedChange = null, enabled = enabled)
         }
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -346,14 +387,17 @@ private fun ComponentChoice(
         title,
         modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 4.dp),
         style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
     )
     Column(Modifier.selectableGroup()) {
         entries.forEach { entry ->
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .selectable(selected = entry == selected, role = Role.RadioButton, onClick = { onSelect(entry) })
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -377,9 +421,9 @@ private fun ComponentChoice(
 
 @Composable
 private fun WriteTarget(label: String, entry: ProviderEntry) {
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(entry.displayName, style = MaterialTheme.typography.bodyLarge)
+        Text(entry.displayName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
         Text(
             entry.component.flatten(),
             style = MaterialTheme.typography.bodySmall,
@@ -392,8 +436,9 @@ private fun WriteTarget(label: String, entry: ProviderEntry) {
 private fun SheetTitle(text: String) {
     Text(
         text,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp),
         style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.SemiBold,
     )
 }
 
@@ -407,7 +452,6 @@ private fun SheetNote(text: String) {
     )
 }
 
-// icon 非空时代替应用图标，用于没有应用的「无」
 @Composable
 private fun SheetItem(
     title: String,
@@ -419,33 +463,51 @@ private fun SheetItem(
     icon: Int? = null,
     tags: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        Modifier
+    val container = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+    } else {
+        Color.Transparent
+    }
+    Surface(
+        modifier = Modifier
             .fillMaxWidth()
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp)
-            .alpha(if (enabled) 1f else DISABLED_ALPHA),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(16.dp)),
+        shape = RoundedCornerShape(16.dp),
+        color = container,
     ) {
-        if (icon != null) IconBlock(icon) else AppIcon(packageName.orEmpty())
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (tags != null) {
-                Spacer(Modifier.height(2.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) { tags() }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .alpha(if (enabled) 1f else DISABLED_ALPHA),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (icon != null) IconBlock(icon) else AppIcon(packageName.orEmpty())
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                )
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (tags != null) {
+                    Spacer(Modifier.height(3.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) { tags() }
+                }
             }
-        }
-        if (selected) {
-            Icon(
-                painterResource(R.drawable.ic_check),
-                contentDescription = stringResource(R.string.current_in_use),
-                tint = MaterialTheme.colorScheme.primary,
-            )
+            if (selected) {
+                Icon(
+                    painterResource(R.drawable.ic_check),
+                    contentDescription = stringResource(R.string.current_in_use),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }
@@ -453,20 +515,38 @@ private fun SheetItem(
 @Composable
 internal fun PasskeyTag(support: PasskeySupport) {
     val colors = MaterialTheme.colorScheme
+    val appColors = LocalAppColors.current
     when (support) {
-        PasskeySupport.SUPPORTED -> Tag(stringResource(R.string.passkey_supported), colors.secondaryContainer)
-        PasskeySupport.NOT_SUPPORTED -> Tag(stringResource(R.string.passkey_not_supported))
-        PasskeySupport.UNKNOWN -> Tag(stringResource(R.string.passkey_unknown))
+        PasskeySupport.SUPPORTED -> Tag(
+            text = stringResource(R.string.passkey_supported),
+            container = appColors.successContainer,
+            contentColor = appColors.onSuccessContainer,
+        )
+        PasskeySupport.NOT_SUPPORTED -> Tag(
+            text = stringResource(R.string.passkey_not_supported),
+            container = colors.surfaceContainerHighest,
+            contentColor = colors.onSurfaceVariant,
+        )
+        PasskeySupport.UNKNOWN -> Tag(
+            text = stringResource(R.string.passkey_unknown),
+            container = colors.surfaceContainerHighest,
+            contentColor = colors.onSurfaceVariant,
+        )
     }
 }
 
 @Composable
-internal fun Tag(text: String, container: Color = MaterialTheme.colorScheme.surfaceVariant) {
-    Surface(color = container, shape = RoundedCornerShape(6.dp)) {
+internal fun Tag(
+    text: String,
+    container: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Surface(color = container, contentColor = contentColor, shape = RoundedCornerShape(8.dp)) {
         Text(
             text,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
         )
     }
 }

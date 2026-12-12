@@ -34,6 +34,8 @@ import io.github.littlemiaoo.passkeyswitch.core.acceptPendingChange
 import io.github.littlemiaoo.passkeyswitch.core.unifyCandidates
 import io.github.littlemiaoo.passkeyswitch.core.wirelessTimeline
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -87,6 +89,8 @@ data class MainUiState(
     val resultAction: UserAction? = null,
     val restorePreview: RestorePreview? = null,
     val restorePreviewChanged: Boolean = false,
+    // 断开、新建连接、发起读取或读到快照时清零
+    val connectVerifyFailure: String? = null,
 )
 
 /**
@@ -132,6 +136,11 @@ class MainViewModel(
     // 这次连接后已读到过当前设置；离开"已连接"时复位
     private var verified = false
 
+    // 无线调试连上后，等首次读取完成再开始收起倒计时
+    private var delayGuideClosePending = false
+
+    private var guideCloseJob: Job? = null
+
     // Shizuku 的 binder 可能晚到，窗口开着时补做一次静默连接；用户有任何操作就关上，不再替用户连接。只在主线程读写
     private var startupWindowOpen = true
 
@@ -159,6 +168,8 @@ class MainViewModel(
         if (session.state.value != ConnectionState.Disconnected) return
         when (kind) {
             ChannelKind.WIRELESS_DEBUGGING -> {
+                delayGuideClosePending = false
+                cancelGuideClose()
                 update { it.copy(guideOpen = true, wirelessFailure = null) }
                 if (currentStep() == TimelineStep.CONNECT) connect(kind)
             }
@@ -177,16 +188,31 @@ class MainViewModel(
     }
 
     fun onDisconnectClicked() {
+        val hadCompletionGuide = delayGuideClosePending || guideCloseJob != null
+        delayGuideClosePending = false
+        cancelGuideClose()
         session.disconnect()
-        syncConnection()
+        if (hadCompletionGuide) {
+            update {
+                it.copy(
+                    guideOpen = false,
+                    connectFailures = 0,
+                    connectVerifyFailure = null,
+                    connection = session.state.value,
+                )
+            }
+        } else {
+            update { it.copy(connectVerifyFailure = null, connection = session.state.value) }
+        }
     }
 
+    /** 已连上时只收起时间线，未连上时还会取消连接和配对。 */
     fun onGuideCancelled() {
         val connection = session.state.value
         if (connection is ConnectionState.Connecting && connection.kind == ChannelKind.WIRELESS_DEBUGGING) {
             session.cancelConnect()
         }
-        closeGuide()
+        if (connection is ConnectionState.Connected) collapseGuide() else closeGuide()
     }
 
     fun onWirelessInputsChanged(inputs: WirelessInputs) {
@@ -334,8 +360,30 @@ class MainViewModel(
     private fun syncConnection() = update { it.copy(connection = session.state.value) }
 
     private fun closeGuide() {
-        update { it.copy(guideOpen = false, connectFailures = 0, connection = session.state.value) }
+        collapseGuide()
         stopPairing()
+    }
+
+    private fun collapseGuide() {
+        delayGuideClosePending = false
+        cancelGuideClose()
+        update { it.copy(guideOpen = false, connectFailures = 0, connection = session.state.value) }
+    }
+
+    private fun cancelGuideClose() {
+        guideCloseJob?.cancel()
+        guideCloseJob = null
+    }
+
+    // 延迟收起，让用户看清完成状态
+    private fun scheduleGuideClose() {
+        cancelGuideClose()
+        guideCloseJob = viewModelScope.launch {
+            delay(GUIDE_CLOSE_DELAY_MS)
+            if (state.value.guideOpen && session.state.value is ConnectionState.Connected) {
+                collapseGuide()
+            }
+        }
     }
 
     private fun currentStep(): TimelineStep? = state.value.timeline.firstOrNull { it.status == StepStatus.CURRENT }?.step
@@ -370,16 +418,25 @@ class MainViewModel(
         var wasConnected = false
         session.state.collect { connection ->
             val connected = connection is ConnectionState.Connected
-            if (!connected) verified = false
+            val closeCompletionGuide = !connected && (delayGuideClosePending || guideCloseJob != null)
+            if (!connected) {
+                verified = false
+                delayGuideClosePending = false
+                cancelGuideClose()
+            }
             if (connected && !wasConnected) {
-                // 静默重连也在这里收尾，否则展开着的时间线会留着「取消」和过时的失败
+                val keepGuideBriefly = state.value.guideOpen && connection.kind == ChannelKind.WIRELESS_DEBUGGING
+                // 从时间线连上时短暂保留时间线，等验证打勾后再收起；其他入口立即收起
+                delayGuideClosePending = keepGuideBriefly
+                if (!keepGuideBriefly) cancelGuideClose()
                 update {
                     it.copy(
                         connection = connection,
-                        guideOpen = false,
+                        guideOpen = keepGuideBriefly,
                         connectFailures = 0,
                         wirelessFailure = null,
                         shizukuFailure = if (connection.kind == ChannelKind.SHIZUKU) null else it.shizukuFailure,
+                        connectVerifyFailure = null,
                     )
                 }
                 // 撤掉「配对成功」通知，否则退出 App 后还留在通知栏
@@ -387,7 +444,14 @@ class MainViewModel(
                 // 已有操作在进行时会被忽略，那次操作自己会读回
                 perform(Request(UserAction.READ), auto = true)
             } else {
-                update { it.copy(connection = connection) }
+                // 延迟收起期间断线则一并收起；不影响用户随后新打开的引导
+                update {
+                    it.copy(
+                        connection = connection,
+                        guideOpen = if (closeCompletionGuide) false else it.guideOpen,
+                        connectVerifyFailure = if (!connected) null else it.connectVerifyFailure,
+                    )
+                }
             }
             wasConnected = connected
         }
@@ -426,7 +490,13 @@ class MainViewModel(
         if (state.value.busy) return
         inFlight = request.action
         val manualRead = request.action == UserAction.READ && !auto
-        update { it.copy(busy = true, refreshing = manualRead) }
+        update {
+            it.copy(
+                busy = true,
+                refreshing = manualRead,
+                connectVerifyFailure = if (request.action == UserAction.READ) null else it.connectVerifyFailure,
+            )
+        }
         viewModelScope.launch {
             try {
                 val outcome = if (session.ensureConnected()) session.use { runOperation(request, it) } else null
@@ -520,14 +590,22 @@ class MainViewModel(
             } else {
                 state.result
             }
+            val verifyFailure = when {
+                snapshot != null -> null
+                !verified && request.action == UserAction.READ && result is OperationResult.Failed -> result.cause
+                else -> state.connectVerifyFailure
+            }
             val refreshed = state.copy(
                 current = snapshot ?: state.current,
                 currentReadAtMillis = if (snapshot != null) clock() else state.currentReadAtMillis,
                 result = kept,
+                connectVerifyFailure = verifyFailure,
             ).synced(persisted)
             when {
-                // 自动读取成功时保留已有结果，只清掉过时的「请先连接」
-                auto && result == null && state.result != OperationResult.NotConnected -> refreshed
+                // 自动读取成功时保留上次结果，只清掉过时的「请先连接」和「上次读取失败」
+                auto && result == null &&
+                    state.result != OperationResult.NotConnected &&
+                    !(state.result is OperationResult.Failed && state.resultAction == UserAction.READ) -> refreshed
                 // 刷新不能丢掉结果条上的两个选择；手动刷新没读到时另给提示，免得用户以为值是刚读到的
                 awaitingChoice -> refreshed.copy(
                     notice = when {
@@ -554,6 +632,14 @@ class MainViewModel(
             }
         }
         if (result == OperationResult.TargetUnavailable) refreshProviders()
+        if (snapshot != null &&
+            delayGuideClosePending &&
+            state.value.guideOpen &&
+            session.state.value is ConnectionState.Connected
+        ) {
+            delayGuideClosePending = false
+            scheduleGuideClose()
+        }
     }
 
     private fun acceptShownMismatch(): Boolean {
@@ -579,5 +665,6 @@ class MainViewModel(
 
     private companion object {
         const val ACCEPT_NOT_PERSISTED = "无法保存，请检查存储空间后重试。"
+        const val GUIDE_CLOSE_DELAY_MS = 2_000L
     }
 }

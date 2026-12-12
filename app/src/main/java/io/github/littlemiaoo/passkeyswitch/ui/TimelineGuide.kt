@@ -13,11 +13,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +51,7 @@ import io.github.littlemiaoo.passkeyswitch.core.ChannelOpenResult
 import io.github.littlemiaoo.passkeyswitch.core.StepStatus
 import io.github.littlemiaoo.passkeyswitch.core.TimelineEntry
 import io.github.littlemiaoo.passkeyswitch.core.TimelineStep
+import io.github.littlemiaoo.passkeyswitch.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
 
 class TimelineActions(
@@ -59,6 +63,7 @@ class TimelineActions(
     val onOpenDeveloperSettings: () -> Unit,
     val onContinue: () -> Unit,
     val onManualConnectPort: (port: Int) -> Unit,
+    val onRetryVerify: () -> Unit,
     val onCancel: () -> Unit,
 )
 
@@ -105,57 +110,78 @@ fun TimelineGuide(
     showXiaomiTip: Boolean,
     actions: TimelineActions,
     modifier: Modifier = Modifier,
+    connected: Boolean = false,
+    verifying: Boolean = false,
+    verifyFailure: String? = null,
 ) {
     Column(modifier.fillMaxWidth()) {
         timeline.forEachIndexed { index, entry ->
+            val expanded = entry.status == StepStatus.CURRENT || entry.status == StepStatus.ATTENTION
             TimelineRow(number = index + 1, entry = entry, isLast = index == timeline.lastIndex) {
-                if (entry.status == StepStatus.CURRENT || entry.status == StepStatus.ATTENTION) {
-                    when (entry.step) {
-                        TimelineStep.DEV_OPTIONS -> {
-                            Text(stringResource(R.string.auth_dev_options))
-                            Button(onClick = actions.onOpenDeviceInfo) { Text(stringResource(R.string.auth_open_device_info)) }
-                        }
-
-                        TimelineStep.WIFI -> {
-                            Text(stringResource(R.string.auth_connect_wifi))
-                            Button(onClick = actions.onOpenWifiSettings) { Text(stringResource(R.string.auth_open_wifi)) }
-                        }
-
-                        TimelineStep.NOTIFICATIONS -> NotificationsStep(notifications, actions)
-
-                        TimelineStep.PAIR -> {
-                            PairStep(pairing, notifications, actions)
-                            if (showXiaomiTip) Hint(stringResource(R.string.xiaomi_pairing_tip))
-                        }
-
-                        TimelineStep.CONNECT -> {
-                            Text(stringResource(R.string.auth_enable_wireless))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = actions.onOpenDeveloperSettings) {
-                                    Text(stringResource(R.string.auth_go_enable))
+                if (expanded) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                    ) {
+                        Column(
+                            Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            when (entry.step) {
+                                TimelineStep.DEV_OPTIONS -> {
+                                    Text(stringResource(R.string.auth_dev_options), style = MaterialTheme.typography.bodySmall)
+                                    Button(onClick = actions.onOpenDeviceInfo) { Text(stringResource(R.string.auth_open_device_info)) }
                                 }
-                                OutlinedButton(onClick = actions.onContinue, enabled = !connecting) {
-                                    Text(stringResource(R.string.auth_continue))
+
+                                TimelineStep.WIFI -> {
+                                    Text(stringResource(R.string.auth_connect_wifi), style = MaterialTheme.typography.bodySmall)
+                                    Button(onClick = actions.onOpenWifiSettings) { Text(stringResource(R.string.auth_open_wifi)) }
                                 }
-                            }
-                            if (lastFailure != null && lastFailure != ChannelOpenResult.NeedsPairing && !connecting) {
-                                Text(
-                                    stringResource(R.string.connect_failed_hint),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
+
+                                TimelineStep.NOTIFICATIONS -> NotificationsStep(notifications, actions)
+
+                                TimelineStep.PAIR -> {
+                                    PairStep(pairing, notifications, actions)
+                                    if (showXiaomiTip) Hint(stringResource(R.string.xiaomi_pairing_tip))
+                                }
+
+                                TimelineStep.CONNECT -> {
+                                    Text(stringResource(R.string.auth_enable_wireless), style = MaterialTheme.typography.bodySmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = actions.onOpenDeveloperSettings) {
+                                            Text(stringResource(R.string.auth_go_enable))
+                                        }
+                                        OutlinedButton(onClick = actions.onContinue, enabled = !connecting) {
+                                            Text(stringResource(R.string.auth_continue))
+                                        }
+                                    }
+                                    if (lastFailure != null && lastFailure != ChannelOpenResult.NeedsPairing && !connecting) {
+                                        Text(
+                                            stringResource(R.string.connect_failed_hint),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                    if (connectFailures >= MANUAL_PORT_AFTER_FAILURES) {
+                                        ManualPortForm(connecting, actions.onManualConnectPort)
+                                    }
+                                }
+
+                                TimelineStep.VERIFY -> VerifyStep(
+                                    verifying = verifying,
+                                    failureCause = verifyFailure,
+                                    onRetry = actions.onRetryVerify,
                                 )
                             }
-                            if (connectFailures >= MANUAL_PORT_AFTER_FAILURES) {
-                                ManualPortForm(connecting, actions.onManualConnectPort)
-                            }
                         }
-
-                        TimelineStep.VERIFY -> Text(stringResource(R.string.verify_reading))
                     }
                 }
             }
         }
-        TextButton(onClick = actions.onCancel) { Text(stringResource(R.string.action_cancel)) }
+        TextButton(onClick = actions.onCancel) {
+            Text(stringResource(if (connected) R.string.action_collapse else R.string.action_cancel))
+        }
     }
 }
 
@@ -202,8 +228,9 @@ private fun TimelineRow(number: Int, entry: TimelineEntry, isLast: Boolean, deta
 @Composable
 private fun StepMarker(number: Int, status: StepStatus) {
     val colors = MaterialTheme.colorScheme
+    val appColors = LocalAppColors.current
     val (container, content) = when (status) {
-        StepStatus.DONE -> colors.primaryContainer to colors.onPrimaryContainer
+        StepStatus.DONE -> appColors.successContainer to appColors.onSuccessContainer
         StepStatus.CURRENT -> colors.primary to colors.onPrimary
         StepStatus.ATTENTION -> colors.tertiary to colors.onTertiary
         StepStatus.PENDING -> Color.Transparent to colors.onSurfaceVariant
@@ -241,6 +268,38 @@ private fun CheckMark(color: Color) = Canvas(Modifier.size(14.dp)) {
         lineTo(size.width * 0.90f, size.height * 0.22f)
     }
     drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+@Composable
+private fun VerifyStep(verifying: Boolean, failureCause: String?, onRetry: () -> Unit) {
+    when {
+        verifying -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(stringResource(R.string.verify_reading), style = MaterialTheme.typography.bodySmall)
+        }
+        failureCause != null -> {
+            Text(
+                text = stringResource(R.string.result_read_failed),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.error,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = failureCause,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Button(onClick = onRetry) {
+                Text(stringResource(R.string.action_retry_read))
+            }
+        }
+        else -> Button(onClick = onRetry) {
+            Text(stringResource(R.string.read_current))
+        }
+    }
 }
 
 private fun stepTitle(step: TimelineStep): Int = when (step) {

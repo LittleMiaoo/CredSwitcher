@@ -36,6 +36,7 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
 
     // 可抛 CancellationException，模拟操作在这一步被中断
     var beforeRead: (() -> Unit)? = null
+    var readGate: CompletableDeferred<Unit>? = null
     var beforeWrite: ((CredentialKey) -> Unit)? = null
     var closed = false
 
@@ -45,6 +46,7 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
 
     override suspend fun read(key: CredentialKey): SettingValue {
         beforeRead?.invoke()
+        readGate?.await()
         readError?.let { throw it }
         if (!connected) throw ChannelLostException("fake: disconnected")
         val value = this[key]

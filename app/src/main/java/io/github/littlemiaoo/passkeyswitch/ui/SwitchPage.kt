@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,17 +12,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,11 +35,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.littlemiaoo.passkeyswitch.R
 import io.github.littlemiaoo.passkeyswitch.core.ComponentId
@@ -92,7 +94,7 @@ fun SwitchPage(state: MainUiState, actions: SwitchActions, modifier: Modifier = 
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 固定占位高度避免页面跳动；手动下拉刷新时只显示下拉转圈
@@ -101,24 +103,30 @@ fun SwitchPage(state: MainUiState, actions: SwitchActions, modifier: Modifier = 
                     .fillMaxWidth()
                     .height(4.dp),
             ) {
-                if (state.busy && !state.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (state.busy && !state.refreshing) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(2.dp)),
+                    )
+                }
             }
-            ReadAtLine(state)
             ResultBar(state, names, actions)
             val current = state.current
             if (current == null) {
                 StatusCard(state, actions)
             } else {
-                PasskeySection(
-                    state,
-                    current,
-                    names,
-                    onOpen = { sheet = SwitchSheet.PASSKEY },
+                ServicesGroupCard(
+                    state = state,
+                    current = current,
+                    names = names,
+                    onOpenPasskey = { sheet = SwitchSheet.PASSKEY },
                     onManageOthers = { sheet = SwitchSheet.OTHERS },
+                    onOpenAutofill = { sheet = SwitchSheet.AUTOFILL },
                 )
-                AutofillSection(state, current, names, onOpen = { sheet = SwitchSheet.AUTOFILL })
             }
             MoreGroup(state, actions, onUnify = { sheet = SwitchSheet.UNIFY })
+            Spacer(Modifier.height(4.dp))
         }
     }
     sheet?.let { ChoiceSheet(it, state, actions, onClose = { sheet = null }) }
@@ -135,174 +143,309 @@ fun SwitchPage(state: MainUiState, actions: SwitchActions, modifier: Modifier = 
 }
 
 @Composable
-private fun ReadAtLine(state: MainUiState) {
-    val at = state.currentReadAtMillis
-    if (state.current == null || at == null) return
-    val time = remember(at) {
-        DateTimeFormatter.ofPattern("HH:mm:ss").format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
-    }
-    Text(
-        stringResource(R.string.current_read_at, time),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
 private fun StatusCard(state: MainUiState, actions: SwitchActions) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                stringResource(R.string.current_in_use),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            NotReadYet(state, actions)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (state.connection is ConnectionState.Connecting ||
+                    (state.connection is ConnectionState.Connected && state.busy)
+                ) {
+                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                    }
+                } else {
+                    IconBlock(R.drawable.ic_info)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = stringResource(R.string.current_in_use),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    NotReadYetTitle(state)
+                }
+            }
+            NotReadYetAction(state, actions)
         }
     }
 }
 
 @Composable
-private fun NotReadYet(state: MainUiState, actions: SwitchActions) {
-    when (state.connection) {
-        // 冷启动时可能正在静默连接，连不上再提示去连接
-        is ConnectionState.Connecting -> Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            Text(stringResource(R.string.status_connecting))
-        }
-        ConnectionState.Disconnected -> {
-            Text(stringResource(R.string.current_unknown))
-            Text(stringResource(R.string.connect_first_hint))
-            FilledTonalButton(onClick = actions.onGoConnect) { Text(stringResource(R.string.action_go_connect)) }
-        }
+private fun NotReadYetTitle(state: MainUiState) {
+    val text = when (state.connection) {
+        is ConnectionState.Connecting -> stringResource(R.string.status_connecting)
+        ConnectionState.Disconnected -> stringResource(R.string.current_unknown)
         is ConnectionState.Connected -> if (state.busy) {
-            Text(stringResource(R.string.verify_reading))
+            stringResource(R.string.verify_reading)
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.current_unknown), Modifier.weight(1f))
-                TextButton(onClick = actions.onReadCurrent) { Text(stringResource(R.string.read_current)) }
+            stringResource(R.string.current_unknown)
+        }
+    }
+    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    if (state.connection == ConnectionState.Disconnected) {
+        Text(
+            stringResource(R.string.connect_first_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun NotReadYetAction(state: MainUiState, actions: SwitchActions) {
+    when (state.connection) {
+        ConnectionState.Disconnected -> Button(
+            onClick = actions.onGoConnect,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.action_go_connect))
+        }
+        is ConnectionState.Connected -> if (!state.busy) {
+            TextButton(onClick = actions.onReadCurrent) {
+                Text(stringResource(R.string.read_current))
             }
         }
+        is ConnectionState.Connecting -> Unit
     }
 }
 
 @Composable
-private fun PasskeySection(
+private fun ServicesGroupCard(
     state: MainUiState,
     current: CredentialSnapshot,
     names: SettingNames,
-    onOpen: () -> Unit,
+    onOpenPasskey: () -> Unit,
     onManageOthers: () -> Unit,
+    onOpenAutofill: () -> Unit,
 ) {
-    val component = current.primary.components().singleOrNull()
-    val iconPackage = primaryPackageOf(current.primary)
-    val other = otherEnabledCount(current, state.providers)
-    Section(
-        title = stringResource(R.string.label_passkey),
-        subtitle = sectionSubtitle(state.providers.size, other),
-        icon = { if (iconPackage != null) AppIcon(iconPackage) else IconBlock(R.drawable.ic_key) },
-        name = names.primary(current.primary),
-        packageLine = packageLineOf(state.providers, current.primary),
-        tag = component?.let { c -> state.providers.firstOrNull { it.component == c }?.passkey ?: PasskeySupport.UNKNOWN },
-        buttonText = stringResource(R.string.entry_change_passkey),
-        enabled = canPick(state),
-        onClick = onOpen,
-        secondaryText = stringResource(R.string.entry_manage_others),
-        onSecondary = onManageOthers,
-    )
-}
+    val pickEnabled = canPick(state)
+    val passkeyComponent = current.primary.components().singleOrNull()
+    val passkeyIconPkg = primaryPackageOf(current.primary)
+    val passkeyTag = passkeyComponent?.let { c ->
+        state.providers.firstOrNull { it.component == c }?.passkey ?: PasskeySupport.UNKNOWN
+    }
+    val othersCounts = manageOthersCounts(current, state.providers)
 
-@Composable
-private fun AutofillSection(state: MainUiState, current: CredentialSnapshot, names: SettingNames, onOpen: () -> Unit) {
     val follows = followsPasskeyProvider(current.autofill, state.credmanAutofill)
-    val component = if (follows) null else current.autofill.components().singleOrNull()
-    Section(
-        title = stringResource(R.string.label_autofill),
-        subtitle = sectionSubtitle(state.autofillServices.size, other = 0),
-        icon = { if (component != null) AppIcon(component.packageName) else IconBlock(R.drawable.ic_password) },
-        name = names.autofill(current.autofill),
-        packageLine = if (follows) null else packageLineOf(state.autofillServices, current.autofill),
-        tag = null,
-        buttonText = stringResource(R.string.entry_change_autofill),
-        enabled = canPick(state),
-        onClick = onOpen,
-    )
+    val autofillComponent = if (follows) null else current.autofill.components().singleOrNull()
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.section_current_services),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics { heading() },
+                )
+                state.currentReadAtMillis?.let { at ->
+                    val time = remember(at) {
+                        DateTimeFormatter.ofPattern("HH:mm:ss").format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
+                    }
+                    Text(
+                        text = stringResource(R.string.current_read_time_short, time),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    )
+                }
+            }
+
+            ProviderRow(
+                serviceLabel = stringResource(R.string.label_passkey),
+                installedCount = state.providers.size,
+                name = names.primary(current.primary),
+                packageLine = packageLineOf(state.providers, current.primary),
+                tag = passkeyTag,
+                actionLabel = stringResource(R.string.entry_change_passkey),
+                enabled = pickEnabled,
+                onClick = onOpenPasskey,
+                icon = {
+                    if (passkeyIconPkg != null) AppIcon(passkeyIconPkg) else IconBlock(R.drawable.ic_key)
+                },
+            )
+
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 72.dp, end = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            )
+            ManageOthersRow(
+                counts = othersCounts,
+                enabled = pickEnabled,
+                onClick = onManageOthers,
+            )
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            )
+
+            ProviderRow(
+                serviceLabel = stringResource(R.string.label_autofill),
+                installedCount = state.autofillServices.size,
+                name = names.autofill(current.autofill),
+                packageLine = if (follows) null else packageLineOf(state.autofillServices, current.autofill),
+                tag = null,
+                actionLabel = stringResource(R.string.entry_change_autofill),
+                enabled = pickEnabled,
+                onClick = onOpenAutofill,
+                icon = {
+                    if (autofillComponent != null) {
+                        AppIcon(autofillComponent.packageName)
+                    } else {
+                        IconBlock(R.drawable.ic_password)
+                    }
+                },
+            )
+        }
+    }
 }
 
 @Composable
-private fun sectionSubtitle(installedCount: Int, other: Int): String {
-    val installed = if (installedCount == 0) {
+private fun ProviderRow(
+    serviceLabel: String,
+    installedCount: Int,
+    name: String,
+    packageLine: String?,
+    tag: PasskeySupport?,
+    actionLabel: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    val installedSummary = if (installedCount == 0) {
         stringResource(R.string.section_none_installed)
     } else {
         stringResource(R.string.section_installed_count, installedCount)
     }
-    return if (other > 0) {
-        stringResource(R.string.section_summary_join, installed, stringResource(R.string.section_other_enabled, other))
-    } else {
-        installed
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                enabled = enabled,
+                onClickLabel = actionLabel,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .alpha(if (enabled) 1f else DISABLED_ALPHA),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        icon()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = serviceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = installedSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+            }
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (packageLine != null) {
+                Text(
+                    text = packageLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                )
+            }
+            if (tag != null) {
+                Spacer(Modifier.height(2.dp))
+                PasskeyTag(tag)
+            }
+        }
+        Icon(
+            painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            modifier = Modifier.size(24.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
 @Composable
-private fun Section(
-    title: String,
-    subtitle: String,
-    icon: @Composable () -> Unit,
-    name: String,
-    packageLine: String?,
-    tag: PasskeySupport?,
-    buttonText: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    secondaryText: String? = null,
-    onSecondary: (() -> Unit)? = null,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(4.dp))
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    icon()
-                    Column(Modifier.weight(1f)) {
-                        Text(name, style = MaterialTheme.typography.titleMedium)
-                        if (packageLine != null) {
-                            Text(
-                                packageLine,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (tag != null) PasskeyTag(tag)
-                }
-                FilledTonalButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                    Text(buttonText)
-                }
-                if (secondaryText != null && onSecondary != null) {
-                    OutlinedButton(onClick = onSecondary, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                        Text(secondaryText)
-                    }
-                }
-            }
+private fun ManageOthersRow(counts: ManageOthersCounts, enabled: Boolean, onClick: () -> Unit) {
+    val label = stringResource(R.string.entry_manage_others)
+    val summary = when {
+        counts.listed > 0 && counts.unlisted > 0 ->
+            stringResource(R.string.entry_manage_others_both, counts.listed, counts.unlisted)
+        counts.listed > 0 ->
+            stringResource(R.string.entry_manage_others_count, counts.listed)
+        counts.unlisted > 0 ->
+            stringResource(R.string.entry_manage_others_unlisted, counts.unlisted)
+        else ->
+            stringResource(R.string.entry_manage_others_none)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                enabled = enabled,
+                onClickLabel = label,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .alpha(if (enabled) 1f else DISABLED_ALPHA),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                painterResource(R.drawable.ic_tune),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
         }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+            )
+        }
+        Icon(
+            painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            modifier = Modifier.size(24.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -362,12 +505,26 @@ private class ActionItem(
 private fun ActionGroup(items: List<ActionItem>) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column {
+            Text(
+                text = stringResource(R.string.section_more_actions),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp)
+                    .semantics { heading() },
+            )
             items.forEachIndexed { index, item ->
-                if (index > 0) HorizontalDivider(Modifier.padding(start = 72.dp, end = 16.dp))
+                if (index > 0) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 72.dp, end = 18.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                }
                 ActionRow(item)
             }
         }
@@ -380,14 +537,18 @@ private fun ActionRow(item: ActionItem) {
         Modifier
             .fillMaxWidth()
             .clickable(enabled = item.enabled, role = Role.Button, onClick = item.onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
             .alpha(if (item.enabled) 1f else DISABLED_ALPHA),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        IconBlock(item.icon)
+        IconBlock(item.icon, size = 40.dp, iconSize = 20.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(item.title), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(item.title),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
             Text(
                 stringResource(item.description),
                 style = MaterialTheme.typography.bodySmall,
