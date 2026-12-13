@@ -1368,11 +1368,6 @@ class MainViewModelTest {
         assertTrue(vm.state.value.result is OperationResult.Failed)
     }
 
-    @Test fun refreshActionOnlyOnSwitchTab() {
-        assertTrue(showRefreshAction(MainUiState(tab = Tab.SWITCH)))
-        assertFalse(showRefreshAction(MainUiState(tab = Tab.CONNECT)))
-    }
-
     @Test fun acceptThatCannotBeSavedSaysSo() = scope.runTest {
         halfWrittenUnify()
         val vm = connectedViewModel()

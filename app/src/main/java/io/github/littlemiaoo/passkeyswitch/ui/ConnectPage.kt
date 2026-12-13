@@ -157,11 +157,17 @@ private fun StatusCard(connection: ConnectionState, readFailedCause: String?, ac
     val appColors = LocalAppColors.current
     val readFailed = connection is ConnectionState.Connected && readFailedCause != null
     val (container, iconBg, iconTint, titleColor) = when {
-        connection is ConnectionState.Disconnected || readFailed -> Quad(
+        readFailed -> Quad(
             colors.errorContainer.copy(alpha = 0.48f),
             colors.error.copy(alpha = 0.16f),
             colors.onErrorContainer,
             colors.onErrorContainer,
+        )
+        connection is ConnectionState.Disconnected -> Quad(
+            colors.surfaceContainerHigh,
+            colors.onSurfaceVariant.copy(alpha = 0.12f),
+            colors.onSurfaceVariant,
+            colors.onSurface,
         )
         connection is ConnectionState.Connecting -> Quad(
             colors.primaryContainer.copy(alpha = 0.48f),
@@ -208,8 +214,13 @@ private fun StatusCard(connection: ConnectionState, readFailedCause: String?, ac
                         containerColor = iconBg,
                         contentColor = iconTint,
                     )
-                    else -> IconBlock(
+                    readFailed -> IconBlock(
                         icon = R.drawable.ic_error,
+                        containerColor = iconBg,
+                        contentColor = iconTint,
+                    )
+                    else -> IconBlock(
+                        icon = R.drawable.ic_link,
                         containerColor = iconBg,
                         contentColor = iconTint,
                     )

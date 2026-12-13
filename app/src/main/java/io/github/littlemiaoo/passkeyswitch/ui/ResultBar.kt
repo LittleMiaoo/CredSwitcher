@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -113,20 +114,40 @@ fun ResultBar(state: MainUiState, names: SettingNames, actions: SwitchActions, m
 
 @Composable
 fun AdbSecurityBanner(onOpenDeveloperOptions: () -> Unit, modifier: Modifier = Modifier) {
+    val appColors = LocalAppColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        color = appColors.warningContainer,
+        contentColor = appColors.onWarningContainer,
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            LineWithAction(
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            IconBlock(
                 icon = R.drawable.ic_info,
-                text = stringResource(R.string.adb_security_off),
-                action = stringResource(R.string.auth_go_enable),
-                enabled = true,
-                onAction = onOpenDeveloperOptions,
+                size = 32.dp,
+                iconSize = 18.dp,
+                containerColor = appColors.onWarningContainer.copy(alpha = 0.12f),
+                contentColor = appColors.onWarningContainer,
             )
+            Text(
+                text = stringResource(R.string.adb_security_off),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            FilledTonalButton(
+                onClick = onOpenDeveloperOptions,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = appColors.onWarningContainer.copy(alpha = 0.14f),
+                    contentColor = appColors.onWarningContainer,
+                ),
+            ) {
+                Text(stringResource(R.string.auth_go_enable))
+            }
         }
     }
 }
@@ -172,7 +193,7 @@ private fun FailedContent(action: UserAction?, result: OperationResult.Failed, n
     when (val rollback = result.rollback) {
         RollbackResult.NotNeeded -> Unit
         RollbackResult.Succeeded -> Text(stringResource(R.string.rollback_succeeded))
-        is RollbackResult.Failed -> Text(stringResource(R.string.rollback_failed, rollback.cause))
+        is RollbackResult.Failed -> Text(stringResource(R.string.rollback_failed, shortDiagnostic(rollback.cause)))
         is RollbackResult.NotConfirmed -> {
             val actual = rollback.actual
             if (actual == null) {

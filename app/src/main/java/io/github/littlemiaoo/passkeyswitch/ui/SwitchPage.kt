@@ -39,7 +39,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -123,6 +125,7 @@ fun SwitchPage(state: MainUiState, actions: SwitchActions, modifier: Modifier = 
                     state = state,
                     current = current,
                     names = names,
+                    onRefresh = actions.onReadCurrent,
                     onOpenPasskey = { sheet = SwitchSheet.PASSKEY },
                     onManageOthers = { sheet = SwitchSheet.OTHERS },
                     onOpenAutofill = { sheet = SwitchSheet.AUTOFILL },
@@ -224,6 +227,7 @@ private fun ServicesGroupCard(
     state: MainUiState,
     current: CredentialSnapshot,
     names: SettingNames,
+    onRefresh: () -> Unit,
     onOpenPasskey: () -> Unit,
     onManageOthers: () -> Unit,
     onOpenAutofill: () -> Unit,
@@ -263,10 +267,20 @@ private fun ServicesGroupCard(
                     val time = remember(at) {
                         DateTimeFormatter.ofPattern("HH:mm:ss").format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
                     }
+                    // 下拉手势在读屏模式下不好用：在读取时间上放一个看不见的「刷新」动作
+                    val refreshLabel = stringResource(R.string.action_refresh)
                     Text(
                         text = stringResource(R.string.current_read_time_short, time),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        modifier = Modifier.semantics {
+                            customActions = listOf(
+                                CustomAccessibilityAction(refreshLabel) {
+                                    onRefresh()
+                                    true
+                                },
+                            )
+                        },
                     )
                 }
             }

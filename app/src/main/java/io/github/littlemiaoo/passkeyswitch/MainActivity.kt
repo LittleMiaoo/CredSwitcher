@@ -20,7 +20,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -35,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -164,147 +173,168 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                when (state.screen) {
-                    Screen.SETTINGS -> SettingsPage(
-                        theme = state.theme,
-                        onThemeSelected = viewModel::selectTheme,
-                        onAbout = viewModel::openAbout,
-                        onBack = viewModel::goBack,
-                    )
-                    Screen.ABOUT -> AboutPage(
-                        checking = state.checkingForUpdate,
-                        result = state.updateResult,
-                        onCheck = viewModel::onCheckForUpdate,
-                        onOpenUrl = ::openUrl,
-                        onBack = viewModel::goBack,
-                    )
-                    Screen.MAIN -> Unit
+                LaunchedEffect(state.screen) {
+                    if (state.screen != Screen.MAIN) snackbar.currentSnackbarData?.dismiss()
                 }
-                if (state.screen != Screen.MAIN) return@PasskeySwitchTheme
-
-                // 随主界面一起取消，避免返回时再弹一次已显示的提示
-                val scope = rememberCoroutineScope()
-                val hasFeedback = FeedbackLinks.COOLAPK_URL.isNotEmpty() || FeedbackLinks.GITHUB_ISSUES_URL.isNotEmpty()
-                val hasCredentialSettings = remember {
-                    SystemIntents.isCredentialSettingsAvailable(packageManager, packageName)
-                }
-                val showXiaomiTip = remember { isXiaomiFamily(Build.MANUFACTURER) }
-                val openDeveloperSettings: () -> Unit = {
-                    open(SystemIntents.developerSettings(highlightWirelessDebugging = true))
-                }
-                MainScreen(
-                    state = state,
-                    snackbar = snackbar,
-                    debugMenu = remember { BuildVariantHooksImpl.debugMenu() },
-                    actions = MainActions(
-                        onSelectTab = viewModel::selectTab,
-                        onRefresh = viewModel::onReadCurrentClicked,
-                        onSettings = viewModel::openSettings,
-                        onCopyDiagnostics = {
-                            copyDiagnostics()
-                            scope.launch { snackbar.showSnackbar(copied) }
-                        },
-                        onFeedback = if (hasFeedback) ({ showFeedback = true }) else null,
-                    ),
-                    connectPage = { modifier ->
-                        ConnectPage(
-                            state = state,
-                            pairing = pairing,
-                            notifications = notifications,
-                            showXiaomiTip = showXiaomiTip,
-                            modifier = modifier,
-                            actions = ConnectActions(
-                                onConnect = viewModel::onConnectClicked,
-                                onCancelConnect = viewModel::onCancelConnect,
-                                onDisconnect = viewModel::onDisconnectClicked,
-                                onGoSwitch = { viewModel.selectTab(Tab.SWITCH) },
-                                onOpenDeveloperSettings = openDeveloperSettings,
-                                onOpenShizuku = shizukuManager?.let { intent ->
-                                    { viewModel.onOpenShizuku { open(intent) } }
-                                },
-                                onRetryRead = viewModel::onReadCurrentClicked,
-                                timeline = TimelineActions(
-                                    onOpenDeviceInfo = { open(SystemIntents.deviceInfoSettings()) },
-                                    onOpenWifiSettings = { open(Intent(Settings.ACTION_WIFI_SETTINGS)) },
-                                    onStartPairing = {
-                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    },
-                                    onManualPair = viewModel::onManualPair,
-                                    onOpenNotificationSettings = {
-                                        val intent = if (notifications == PairingNotifications.CHANNEL_BLOCKED) {
-                                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                                .putExtra(Settings.EXTRA_CHANNEL_ID, PairingService.CHANNEL_ID)
-                                        } else {
-                                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                        }
-                                        open(intent.putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-                                    },
-                                    onOpenDeveloperSettings = openDeveloperSettings,
-                                    onContinue = { viewModel.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING) },
-                                    onManualConnectPort = viewModel::onManualConnectPort,
-                                    onRetryVerify = viewModel::onReadCurrentClicked,
-                                    onCancel = viewModel::onGuideCancelled,
-                                ),
-                            ),
-                        )
+                AnimatedContent(
+                    targetState = state.screen,
+                    transitionSpec = {
+                        val forward = targetState.ordinal > initialState.ordinal
+                        if (forward) {
+                            (slideInHorizontally { it / 5 } + fadeIn()) togetherWith
+                                (slideOutHorizontally { -it / 8 } + fadeOut())
+                        } else {
+                            (slideInHorizontally { -it / 8 } + fadeIn()) togetherWith
+                                (slideOutHorizontally { it / 5 } + fadeOut())
+                        }
                     },
-                    switchPage = { modifier ->
-                        SwitchPage(
-                            state = state,
-                            modifier = modifier,
-                            actions = SwitchActions(
-                                onPasskeyChosen = viewModel::onPasskeyChosen,
-                                onPasskeyNoneChosen = viewModel::onPasskeyNoneChosen,
-                                onOtherProvidersSaved = viewModel::onOtherProvidersSaved,
-                                onAutofillChosen = viewModel::onAutofillChosen,
-                                onAutofillNoneChosen = viewModel::onAutofillNoneChosen,
-                                onUnifyChosen = viewModel::onUnifyChosen,
-                                onUndo = viewModel::onUndoClicked,
-                                onRestore = viewModel::onRestoreClicked,
-                                onRestoreConfirmed = viewModel::onRestoreConfirmed,
-                                onRestoreDismissed = viewModel::onRestoreDismissed,
-                                onRevertPending = viewModel::onRevertPendingClicked,
-                                onAcceptPending = viewModel::onAcceptPendingClicked,
-                                onRedoRestore = viewModel::onRedoRestoreClicked,
-                                onRecheck = viewModel::onRecheckClicked,
-                                onReadCurrent = viewModel::onReadCurrentClicked,
-                                onGoConnect = { viewModel.selectTab(Tab.CONNECT) },
-                                // 系统没有通行密钥设置页时，改开密码填充设置页
-                                onOpenSystemSettings = {
-                                    open(
-                                        if (hasCredentialSettings) {
-                                            SystemIntents.credentialProviderSettings(packageName)
-                                        } else {
-                                            SystemIntents.autofillSettings(packageName)
-                                        },
+                    label = "screen_transition",
+                ) { screen ->
+                    when (screen) {
+                        Screen.SETTINGS -> SettingsPage(
+                            theme = state.theme,
+                            onThemeSelected = viewModel::selectTheme,
+                            onAbout = viewModel::openAbout,
+                            onBack = viewModel::goBack,
+                        )
+                        Screen.ABOUT -> AboutPage(
+                            checking = state.checkingForUpdate,
+                            result = state.updateResult,
+                            onCheck = viewModel::onCheckForUpdate,
+                            onOpenUrl = ::openUrl,
+                            onBack = viewModel::goBack,
+                        )
+                        Screen.MAIN -> {
+                            // 随主界面一起取消，避免返回时再弹一次已显示的提示
+                            val scope = rememberCoroutineScope()
+                            val hasFeedback = FeedbackLinks.COOLAPK_URL.isNotEmpty() || FeedbackLinks.GITHUB_ISSUES_URL.isNotEmpty()
+                            val hasCredentialSettings = remember {
+                                SystemIntents.isCredentialSettingsAvailable(packageManager, packageName)
+                            }
+                            val showXiaomiTip = remember { isXiaomiFamily(Build.MANUFACTURER) }
+                            val openDeveloperSettings: () -> Unit = {
+                                open(SystemIntents.developerSettings(highlightWirelessDebugging = true))
+                            }
+                            MainScreen(
+                                state = state,
+                                snackbar = snackbar,
+                                debugMenu = remember { BuildVariantHooksImpl.debugMenu() },
+                                actions = MainActions(
+                                    onSelectTab = viewModel::selectTab,
+                                    onSettings = viewModel::openSettings,
+                                    onCopyDiagnostics = {
+                                        copyDiagnostics()
+                                        scope.launch { snackbar.showSnackbar(copied) }
+                                    },
+                                    onFeedback = if (hasFeedback) ({ showFeedback = true }) else null,
+                                ),
+                                connectPage = { modifier ->
+                                    ConnectPage(
+                                        state = state,
+                                        pairing = pairing,
+                                        notifications = notifications,
+                                        showXiaomiTip = showXiaomiTip,
+                                        modifier = modifier,
+                                        actions = ConnectActions(
+                                            onConnect = viewModel::onConnectClicked,
+                                            onCancelConnect = viewModel::onCancelConnect,
+                                            onDisconnect = viewModel::onDisconnectClicked,
+                                            onGoSwitch = { viewModel.selectTab(Tab.SWITCH) },
+                                            onOpenDeveloperSettings = openDeveloperSettings,
+                                            onOpenShizuku = shizukuManager?.let { intent ->
+                                                { viewModel.onOpenShizuku { open(intent) } }
+                                            },
+                                            onRetryRead = viewModel::onReadCurrentClicked,
+                                            timeline = TimelineActions(
+                                                onOpenDeviceInfo = { open(SystemIntents.deviceInfoSettings()) },
+                                                onOpenWifiSettings = { open(Intent(Settings.ACTION_WIFI_SETTINGS)) },
+                                                onStartPairing = {
+                                                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                },
+                                                onManualPair = viewModel::onManualPair,
+                                                onOpenNotificationSettings = {
+                                                    val intent = if (notifications == PairingNotifications.CHANNEL_BLOCKED) {
+                                                        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                                            .putExtra(Settings.EXTRA_CHANNEL_ID, PairingService.CHANNEL_ID)
+                                                    } else {
+                                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                    }
+                                                    open(intent.putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                                                },
+                                                onOpenDeveloperSettings = openDeveloperSettings,
+                                                onContinue = { viewModel.onConnectClicked(ChannelKind.WIRELESS_DEBUGGING) },
+                                                onManualConnectPort = viewModel::onManualConnectPort,
+                                                onRetryVerify = viewModel::onReadCurrentClicked,
+                                                onCancel = viewModel::onGuideCancelled,
+                                            ),
+                                        ),
                                     )
                                 },
-                                // 这个开关不在无线调试那一项里，不让系统滚动过去
-                                onOpenDeveloperOptions = {
-                                    open(SystemIntents.developerSettings(highlightWirelessDebugging = false))
+                                switchPage = { modifier ->
+                                    SwitchPage(
+                                        state = state,
+                                        modifier = modifier,
+                                        actions = SwitchActions(
+                                            onPasskeyChosen = viewModel::onPasskeyChosen,
+                                            onPasskeyNoneChosen = viewModel::onPasskeyNoneChosen,
+                                            onOtherProvidersSaved = viewModel::onOtherProvidersSaved,
+                                            onAutofillChosen = viewModel::onAutofillChosen,
+                                            onAutofillNoneChosen = viewModel::onAutofillNoneChosen,
+                                            onUnifyChosen = viewModel::onUnifyChosen,
+                                            onUndo = viewModel::onUndoClicked,
+                                            onRestore = viewModel::onRestoreClicked,
+                                            onRestoreConfirmed = viewModel::onRestoreConfirmed,
+                                            onRestoreDismissed = viewModel::onRestoreDismissed,
+                                            onRevertPending = viewModel::onRevertPendingClicked,
+                                            onAcceptPending = viewModel::onAcceptPendingClicked,
+                                            onRedoRestore = viewModel::onRedoRestoreClicked,
+                                            onRecheck = viewModel::onRecheckClicked,
+                                            onReadCurrent = viewModel::onReadCurrentClicked,
+                                            onGoConnect = { viewModel.selectTab(Tab.CONNECT) },
+                                            // 系统没有通行密钥设置页时，改开密码填充设置页
+                                            onOpenSystemSettings = {
+                                                open(
+                                                    if (hasCredentialSettings) {
+                                                        SystemIntents.credentialProviderSettings(packageName)
+                                                    } else {
+                                                        SystemIntents.autofillSettings(packageName)
+                                                    },
+                                                )
+                                            },
+                                            // 这个开关不在无线调试那一项里，不让系统滚动过去
+                                            onOpenDeveloperOptions = {
+                                                open(SystemIntents.developerSettings(highlightWirelessDebugging = false))
+                                            },
+                                        ),
+                                    )
                                 },
-                            ),
-                        )
-                    },
-                )
+                            )
+                        }
+                    }
+                }
 
-                if (showFeedback) {
+                if (showFeedback && state.screen == Screen.MAIN) {
                     AlertDialog(
                         onDismissRequest = { showFeedback = false },
                         title = { Text(stringResource(R.string.action_feedback)) },
                         text = { Text(stringResource(R.string.feedback_hint)) },
                         confirmButton = {
-                            if (FeedbackLinks.COOLAPK_URL.isNotEmpty()) {
-                                TextButton(onClick = { openUrl(FeedbackLinks.COOLAPK_URL); showFeedback = false }) {
-                                    Text(stringResource(R.string.feedback_coolapk))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (FeedbackLinks.COOLAPK_URL.isNotEmpty()) {
+                                    TextButton(onClick = { openUrl(FeedbackLinks.COOLAPK_URL); showFeedback = false }) {
+                                        Text(stringResource(R.string.feedback_coolapk))
+                                    }
+                                }
+                                if (FeedbackLinks.GITHUB_ISSUES_URL.isNotEmpty()) {
+                                    TextButton(onClick = { openUrl(FeedbackLinks.GITHUB_ISSUES_URL); showFeedback = false }) {
+                                        Text(stringResource(R.string.feedback_github))
+                                    }
                                 }
                             }
                         },
                         dismissButton = {
-                            if (FeedbackLinks.GITHUB_ISSUES_URL.isNotEmpty()) {
-                                TextButton(onClick = { openUrl(FeedbackLinks.GITHUB_ISSUES_URL); showFeedback = false }) {
-                                    Text(stringResource(R.string.feedback_github))
-                                }
+                            TextButton(onClick = { showFeedback = false }) {
+                                Text(stringResource(R.string.action_cancel))
                             }
                         },
                     )

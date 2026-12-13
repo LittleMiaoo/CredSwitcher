@@ -37,7 +37,6 @@ import io.github.littlemiaoo.passkeyswitch.R
 
 class MainActions(
     val onSelectTab: (Tab) -> Unit,
-    val onRefresh: () -> Unit,
     val onSettings: () -> Unit,
     val onCopyDiagnostics: () -> Unit,
     // 为 null 时隐藏「反馈问题」入口
@@ -84,55 +83,45 @@ private fun ExpressiveTopHeader(state: MainUiState, actions: MainActions, debugM
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 CompactConnectionStatus(state.connection)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (showRefreshAction(state)) {
-                        IconButton(onClick = actions.onRefresh, enabled = !state.busy) {
-                            Icon(
-                                painterResource(R.drawable.ic_refresh),
-                                contentDescription = stringResource(R.string.action_refresh),
-                            )
-                        }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            painterResource(R.drawable.ic_more),
+                            contentDescription = stringResource(R.string.action_more),
+                        )
                     }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(
-                                painterResource(R.drawable.ic_more),
-                                contentDescription = stringResource(R.string.action_more),
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.settings_title)) },
+                            onClick = {
+                                menuOpen = false
+                                actions.onSettings()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_copy_diagnostics)) },
+                            onClick = {
+                                menuOpen = false
+                                actions.onCopyDiagnostics()
+                            },
+                        )
+                        actions.onFeedback?.let { onFeedback ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_feedback)) },
+                                onClick = {
+                                    menuOpen = false
+                                    onFeedback()
+                                },
                             )
                         }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        debugMenu.forEach { item ->
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.settings_title)) },
+                                text = { Text(stringResource(item.label), style = MaterialTheme.typography.bodySmall) },
                                 onClick = {
                                     menuOpen = false
-                                    actions.onSettings()
+                                    item.onClick()
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.action_copy_diagnostics)) },
-                                onClick = {
-                                    menuOpen = false
-                                    actions.onCopyDiagnostics()
-                                },
-                            )
-                            actions.onFeedback?.let { onFeedback ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.action_feedback)) },
-                                    onClick = {
-                                        menuOpen = false
-                                        onFeedback()
-                                    },
-                                )
-                            }
-                            debugMenu.forEach { item ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(item.label), style = MaterialTheme.typography.bodySmall) },
-                                    onClick = {
-                                        menuOpen = false
-                                        item.onClick()
-                                    },
-                                )
-                            }
                         }
                     }
                 }

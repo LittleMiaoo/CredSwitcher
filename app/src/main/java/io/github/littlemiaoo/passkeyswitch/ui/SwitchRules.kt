@@ -34,9 +34,6 @@ fun canPick(state: MainUiState): Boolean = state.current != null && !state.busy 
 /** 不要求读到过当前值：未连接时也能点，点后再提示先连接。 */
 fun canUseExisting(state: MainUiState): Boolean = !state.busy && !changesLocked(state)
 
-/** 连接页没有可刷新的内容。 */
-fun showRefreshAction(state: MainUiState): Boolean = state.tab == Tab.SWITCH
-
 /** 系统写入的占位值，表示跟随通行密钥提供方。 */
 const val AUTOFILL_CREDMAN_PLACEHOLDER = "credential-provider"
 

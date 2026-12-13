@@ -31,8 +31,8 @@
     <string name="channel_shizuku">Shizuku</string>
     <string name="channel_shizuku_ready">Shizuku is running. You can connect and grant access if prompted</string>
     <string name="shizuku_not_installed">Shizuku is not installed. Use Wireless debugging above to connect</string>
-    <string name="shizuku_not_running">Shizuku isn’t running. Start the service in Shizuku first</string>
-    <string name="shizuku_denied">Shizuku permission was denied. Allow this app in Shizuku, then connect again</string>
+    <string name="shizuku_not_running">Open Shizuku, start the service, then come back</string>
+    <string name="shizuku_denied">Permission denied. Tap Connect to allow it</string>
     <string name="shizuku_no_answer">Shizuku didn’t respond to the permission request. Check that Shizuku is running and try again</string>
     <string name="shizuku_error">Shizuku connection failed: %s</string>
 
@@ -86,7 +86,7 @@
     <string name="entry_restore">Restore settings from before using this app</string>
     <string name="entry_restore_desc">Restore all three settings to their values before the first change</string>
     <string name="entry_open_system_settings">Open system settings</string>
-    <string name="entry_open_system_settings_desc">Manage passkeys and autofill in Android settings</string>
+    <string name="entry_open_system_settings_desc">Open the system password and account settings</string>
     <string name="action_copy_diagnostics">Copy diagnostics</string>
     <string name="action_feedback">Report an issue</string>
     <string name="feedback_coolapk">Coolapk</string>
@@ -255,6 +255,7 @@
     <string name="action_download">Download</string>
     <string name="open_url_failed">No app on this device can open the link</string>
     <string name="update_checking">Checking for updates…</string>
+    <string name="update_idle_hint">Tap to check GitHub for the latest release</string>
     <string name="update_current">You’re up to date</string>
     <string name="update_available">New version available: %s</string>
     <string name="update_offline">Couldn’t reach GitHub. Check your connection and try again</string>

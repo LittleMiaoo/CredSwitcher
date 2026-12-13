@@ -32,7 +32,7 @@ fun AppIcon(packageName: String, modifier: Modifier = Modifier, size: Dp = ICON_
     val bitmap = remember(packageName, sizePx) { loadIcon(packageManager, packageName, sizePx) }
     val sized = modifier
         .size(size)
-        .clip(RoundedCornerShape(12.dp))
+        .clip(RoundedCornerShape(size * 0.27f))
     if (bitmap != null) {
         Image(bitmap, contentDescription = null, modifier = sized)
     } else {
