@@ -42,7 +42,7 @@ class ShizukuChannelOpener {
         val executor = ShizukuShellExecutor(bind = binding::bind, unbind = binding::unbind)
         return try {
             executor.connectOrThrow()
-            ChannelOpenResult.Ready(ShellPrivilegedSettings(executor, AndroidUser.id()))
+            ChannelOpenResult.Ready(ShellPrivilegedSettings(executor, AndroidUser.id(), isRoot = { Shizuku.getUid() == 0 }))
         } catch (e: CancellationException) {
             executor.close()
             throw e

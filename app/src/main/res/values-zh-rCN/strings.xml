@@ -43,6 +43,7 @@
     <string name="notice_refresh_failed">刷新失败，下面仍是上次读到的值。</string>
     <string name="notice_connect_first">请先连接</string>
     <string name="notice_revert_breaks_primary">恢复会让当前首选失效，没有写入</string>
+    <string name="adb_security_off">请先打开「USB 调试（安全设置）」</string>
     <string name="current_unknown">尚未读取</string>
     <string name="read_current">查看当前设置</string>
     <string name="action_refresh">刷新</string>
@@ -197,6 +198,7 @@
     <string name="auth_connect_wifi">无线调试需要连接 Wi-Fi，请先连上任意 Wi-Fi</string>
     <string name="auth_open_wifi">打开 Wi-Fi 设置</string>
     <string name="auth_pair_steps">1. 点下面的按钮开始配对\n2. 在开发者选项里打开「无线调试」，点「使用配对码配对设备」\n3. 在弹出的通知里输入配对码</string>
+    <string name="pair_adb_security_hint">如有「USB 调试（安全设置）」，请一并打开</string>
     <string name="auth_start_pairing">开始配对</string>
     <string name="auth_open_developer_options">打开开发者选项</string>
     <string name="auth_pairing_searching">正在等待配对…请去无线调试里点「使用配对码配对设备」</string>
@@ -260,6 +262,7 @@
     <string name="failure_cannot_revert">这条记录没有操作之前的值，无法恢复到操作之前</string>
     <string name="failure_record_storage">无法保存备份和本次操作的记录，没有做任何修改。请检查存储空间后重试。</string>
     <string name="failure_accept_storage">无法保存，请检查存储空间后重试。</string>
+    <string name="failure_write_denied">系统拒绝了修改，请检查开发者选项里的权限限制或稍后再试</string>
     <!-- 同名或同一应用有多个服务时，名称后缀用的括号 -->
     <string name="name_suffix_open">（</string>
     <string name="name_suffix_close">）</string>

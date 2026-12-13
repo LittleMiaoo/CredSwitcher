@@ -51,4 +51,15 @@ class ShellProtocolTest {
         assertFalse(isAllowedSettingsCommand(listOf("settings", "--user", "", "get", "secure", "credential_service")))
         assertFalse(isAllowedSettingsCommand(emptyList()))
     }
+
+    @Test fun onlyTheExactAdbSecurityQueryIsAllowedBesidesSettings() {
+        assertTrue(isAllowedCommand(listOf("getprop", "persist.security.adbinput")))
+        assertTrue(isAllowedCommand(listOf("settings", "--user", "0", "get", "secure", "autofill_service")))
+        assertFalse(isAllowedCommand(listOf("getprop")))
+        assertFalse(isAllowedCommand(listOf("getprop", "ro.serialno")))
+        assertFalse(isAllowedCommand(listOf("getprop", "persist.security.adbinput", "1")))
+        assertFalse(isAllowedCommand(listOf("setprop", "persist.security.adbinput", "1")))
+        assertFalse(isAllowedCommand(listOf("settings", "--user", "0", "get", "secure", "android_id")))
+        assertFalse(isAllowedCommand(emptyList()))
+    }
 }

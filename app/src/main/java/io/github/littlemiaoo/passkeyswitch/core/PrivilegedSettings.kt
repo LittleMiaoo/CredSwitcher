@@ -5,12 +5,20 @@ interface PrivilegedSettings {
 
     /** Unset 表示删除该项。 */
     suspend fun write(key: CredentialKey, value: SettingValue)
+
+    /** 小米「USB 调试（安全设置）」的原始值，没有这个开关时为空串；null 表示通道以 root 运行，不受它限制。 */
+    suspend fun adbSecurityProperty(): String?
     suspend fun reconnect(): Boolean
     fun close()
 }
 
 /** [userId] 是 App 所在的用户：提供方列表、备份和读写必须针对同一个用户。 */
-class ShellPrivilegedSettings(private val shell: ShellExecutor, private val userId: Int) : PrivilegedSettings {
+class ShellPrivilegedSettings(
+    private val shell: ShellExecutor,
+    private val userId: Int,
+    // Shizuku 可以用 root 启动
+    private val isRoot: () -> Boolean = { false },
+) : PrivilegedSettings {
     override suspend fun read(key: CredentialKey): SettingValue =
         parseSettingsGetOutput(exec(command("get", "secure", key.settingName)).stdout)
 
@@ -20,6 +28,9 @@ class ShellPrivilegedSettings(private val shell: ShellExecutor, private val user
             is SettingValue.Present -> exec(command("put", "secure", key.settingName, value.raw))
         }
     }
+
+    override suspend fun adbSecurityProperty(): String? =
+        if (isRoot()) null else exec(ADB_SECURITY_QUERY).stdout.trim()
 
     override suspend fun reconnect(): Boolean = shell.reconnect()
 

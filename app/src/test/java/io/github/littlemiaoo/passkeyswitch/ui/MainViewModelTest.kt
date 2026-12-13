@@ -54,6 +54,7 @@ import io.github.littlemiaoo.passkeyswitch.shizuku.SHIZUKU_NO_ANSWER
 import io.github.littlemiaoo.passkeyswitch.shizuku.SHIZUKU_NOT_RUNNING
 import io.github.littlemiaoo.passkeyswitch.system.UpdateResult
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -65,6 +66,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,6 +99,20 @@ internal class FakeProviderSource : ProviderSource {
     override fun labelOf(packageName: String) = fakeProviders.firstOrNull { it.component.packageName == packageName }?.displayName
 }
 
+// 模拟真机的 Main.immediate：已在主线程时直接执行，否则排队
+private class ImmediateMain(private val queue: CoroutineDispatcher) : CoroutineDispatcher() {
+    private var running = false
+    override fun isDispatchNeeded(context: CoroutineContext) = !running
+    override fun dispatch(context: CoroutineContext, block: Runnable) = queue.dispatch(context) {
+        running = true
+        try {
+            block.run()
+        } finally {
+            running = false
+        }
+    }
+}
+
 internal object PassThroughHooks : BuildVariantHooks {
     override fun decorate(settings: PrivilegedSettings) = settings
 }
@@ -119,6 +135,8 @@ class MainViewModelTest {
     private var shizuku = ShizukuState.UNAVAILABLE
     private var shizukuInstalled = true
     private var paired = false
+
+    private var checkAdbSecurity = false
     private var hooks: BuildVariantHooks = PassThroughHooks
 
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
@@ -142,6 +160,7 @@ class MainViewModelTest {
         hooks = hooks,
         themePreferences = ThemePreferences(themeFile),
         checkForUpdate = checkForUpdate,
+        checkAdbSecurity = checkAdbSecurity,
         startPairing = { port, code -> pairingRequests += port to code },
         stopPairing = { pairingStops++ },
         idleTimeoutMs = idleTimeoutMs,
@@ -2027,5 +2046,171 @@ class MainViewModelTest {
         assertEquals(ManageOthersCounts(listed = 1, unlisted = 0), manageOthersCounts(onlyListed, fakeProviders))
         val none = CredentialSnapshot(Present(X.flatten()), Present(X.flatten()), Unset)
         assertEquals(ManageOthersCounts(listed = 0, unlisted = 0), manageOthersCounts(none, fakeProviders))
+    }
+
+    private fun TestScope.lockedViewModel(): MainViewModel {
+        checkAdbSecurity = true
+        settings.adbSecurityOn = false
+        return connectedViewModel()
+    }
+
+    @Test fun connectingTellsThatAdbSecurityIsOff() = scope.runTest {
+        val vm = lockedViewModel()
+        assertTrue(vm.state.value.adbSecurityOff)
+        assertEquals(base, vm.state.value.current)
+        assertNull(vm.state.value.result)
+    }
+
+    @Test fun otherBrandsNeverSeeTheAdbSecurityHint() = scope.runTest {
+        settings.adbSecurityOn = false
+        val vm = connectedViewModel()
+        assertFalse(vm.state.value.adbSecurityOff)
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Verified)
+        assertEquals(0, settings.adbSecurityQueries)
+    }
+
+    @Test fun blockedChangeReplacesOldResultWithTheHint() = scope.runTest {
+        checkAdbSecurity = true
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Verified)
+        assertFalse(vm.state.value.adbSecurityOff)
+        val before = stored()
+        settings.adbSecurityOn = false
+
+        vm.onUndoClicked(); advanceUntilIdle()
+
+        assertTrue(vm.state.value.adbSecurityOff)
+        assertNull(vm.state.value.result)
+        // 提示可能已经滚出屏幕，所以另外说一声
+        assertEquals(Notice.ADB_SECURITY_OFF, vm.state.value.notice)
+        assertEquals(before, stored())
+        assertTrue(vm.state.value.hasUndo)
+        assertFalse(vm.state.value.busy)
+    }
+
+    @Test fun refreshStillReadsWhileAdbSecurityIsOff() = scope.runTest {
+        val vm = lockedViewModel()
+        settings.stored[CredentialKey.PRIMARY] = Present(OP.flatten())
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertEquals(Present(OP.flatten()), vm.state.value.current!!.primary)
+        assertTrue(vm.state.value.adbSecurityOff)
+        assertNull(vm.state.value.notice)
+    }
+
+    // 分屏里打开开关时，App 不会重新回到前台
+    @Test fun hintDoesNotLingerWhenTheWriteWasAttempted() = scope.runTest {
+        val vm = lockedViewModel()
+        settings.adbSecurityOn = true
+        settings.denyWritesWith = "java.lang.SecurityException: [android.permission.WRITE_SECURE_SETTINGS]"
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        assertTrue((vm.state.value.result as OperationResult.Failed).cause is FailureCause.WriteDenied)
+        assertFalse(vm.state.value.adbSecurityOff)
+    }
+
+    // 没读到就没查开关，原来的提示照旧
+    @Test fun failedRefreshKeepsTheHint() = scope.runTest {
+        val vm = lockedViewModel()
+        settings.readError = RuntimeException("boom")
+        vm.onReadCurrentClicked(); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Failed)
+        assertTrue(vm.state.value.adbSecurityOff)
+    }
+
+    // 在开发者选项里停留超过宽限，连接已断
+    @Test fun hintIsCheckedAgainAfterReconnectingFromBackground() = scope.runTest {
+        val vm = lockedViewModel()
+        vm.onBackground(); advanceTimeBy(40_000)
+        assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        assertFalse(vm.state.value.adbSecurityOff)
+        vm.onForeground(); advanceUntilIdle()
+        assertTrue(vm.state.value.adbSecurityOff)
+
+        vm.onBackground(); advanceTimeBy(40_000)
+        settings.adbSecurityOn = true
+        vm.onForeground(); advanceUntilIdle()
+        assertTrue(vm.state.value.connection is ConnectionState.Connected)
+        assertFalse(vm.state.value.adbSecurityOff)
+    }
+
+    @Test fun comingBackAfterTurningItOnClearsTheHint() = scope.runTest {
+        val vm = lockedViewModel()
+        vm.onBackground()
+        settings.adbSecurityOn = true
+        vm.onForeground(); advanceUntilIdle()
+        assertFalse(vm.state.value.adbSecurityOff)
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        assertTrue(vm.state.value.result is OperationResult.Verified)
+    }
+
+    @Test fun comingBackWithoutTurningItOnKeepsTheHint() = scope.runTest {
+        val vm = lockedViewModel()
+        vm.onBackground(); vm.onForeground(); advanceUntilIdle()
+        assertTrue(vm.state.value.adbSecurityOff)
+    }
+
+    @Test fun comingBackDoesNotReadAgainWhenNothingIsBlocked() = scope.runTest {
+        checkAdbSecurity = true
+        val vm = connectedViewModel()
+        val queries = settings.adbSecurityQueries
+        now = 5_000L
+        vm.onBackground(); vm.onForeground(); advanceUntilIdle()
+        assertEquals(queries, settings.adbSecurityQueries)
+        assertEquals(0L, vm.state.value.currentReadAtMillis)
+    }
+
+    @Test fun disconnectingDropsTheHintAndReconnectingChecksAgain() = scope.runTest {
+        val vm = lockedViewModel()
+        vm.onDisconnectClicked(); advanceUntilIdle()
+        assertFalse(vm.state.value.adbSecurityOff)
+        vm.onConnectClicked(ChannelKind.SHIZUKU); advanceUntilIdle()
+        assertTrue(vm.state.value.adbSecurityOff)
+    }
+
+    // 用 ImmediateMain 才测得到：断开状态先送到界面，操作结果后到
+    @Test fun hintDoesNotComeBackWhenDisconnectedDuringTheOperation() = scope.runTest {
+        Dispatchers.setMain(ImmediateMain(dispatcher))
+        val vm = lockedViewModel()
+        val gate = CompletableDeferred<Unit>()
+        settings.readGate = gate
+        vm.onPasskeyChosen(OP); runCurrent()
+        assertTrue(vm.state.value.busy)
+        vm.onDisconnectClicked(); runCurrent()
+        gate.complete(Unit); advanceUntilIdle()
+        assertEquals(ConnectionState.Disconnected, vm.state.value.connection)
+        assertFalse(vm.state.value.busy)
+        assertFalse(vm.state.value.adbSecurityOff)
+    }
+
+    @Test fun blockedRevertKeepsTheMismatchAndItsChoices() = scope.runTest {
+        halfWrittenUnify()
+        val vm = lockedViewModel()
+        vm.onRecheckClicked(); advanceUntilIdle()
+        val mismatch = vm.state.value.result as OperationResult.Mismatch
+        vm.onRevertPendingClicked(); advanceUntilIdle()
+        assertEquals(mismatch.conflict, (vm.state.value.result as OperationResult.Mismatch).conflict)
+        assertTrue(vm.state.value.adbSecurityOff)
+        assertEquals(Notice.ADB_SECURITY_OFF, vm.state.value.notice)
+        assertTrue(vm.state.value.hasPending)
+        assertTrue(settings.writes.isEmpty())
+    }
+
+    @Test fun blockedRestoreClosesTheDialogAndKeepsTheBackup() = scope.runTest {
+        checkAdbSecurity = true
+        val vm = connectedViewModel()
+        vm.onPasskeyChosen(OP); advanceUntilIdle()
+        vm.onRestoreClicked(); advanceUntilIdle()
+        assertNotNull(vm.state.value.restorePreview)
+        settings.adbSecurityOn = false
+        val before = stored()
+
+        vm.onRestoreConfirmed(); advanceUntilIdle()
+
+        assertNull(vm.state.value.restorePreview)
+        assertNull(vm.state.value.result)
+        assertTrue(vm.state.value.adbSecurityOff)
+        assertNotNull(store.load().backup)
+        assertEquals(before, stored())
     }
 }

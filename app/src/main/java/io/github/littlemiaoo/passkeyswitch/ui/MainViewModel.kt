@@ -65,6 +65,9 @@ enum class Notice {
 
     // 恢复到操作之前会让当前首选失效，没有写入；差异表和两个选择仍然有效
     REVERT_BREAKS_PRIMARY,
+
+    // 页面顶部也有提示，但可能已经滚出屏幕
+    ADB_SECURITY_OFF,
 }
 
 data class MainUiState(
@@ -91,6 +94,8 @@ data class MainUiState(
     // null 表示还没读到过；断开后不清空
     val current: CredentialSnapshot? = null,
     val currentReadAtMillis: Long? = null,
+    // 随 current 一起更新，断开时复位；没有这个开关的系统始终为 false
+    val adbSecurityOff: Boolean = false,
     val hasPending: Boolean = false,
     val hasUndo: Boolean = false,
     val busy: Boolean = false,
@@ -121,6 +126,7 @@ class MainViewModel(
     hooks: BuildVariantHooks,
     private val themePreferences: ThemePreferences,
     private val checkForUpdate: suspend () -> UpdateResult,
+    private val checkAdbSecurity: Boolean,
     // 给了端口和配对码就直接配对
     private val startPairing: (port: Int?, code: String?) -> Unit = { _, _ -> },
     private val stopPairing: () -> Unit = {},
@@ -139,8 +145,8 @@ class MainViewModel(
         val previewed: CredentialSnapshot? = null,
     )
 
-    // result 为 null 表示读取成功
-    private class Outcome(val result: OperationResult?, val snapshot: CredentialSnapshot?)
+    // result 为 null 表示读取成功；adbSecurityOff 为 null 表示这次操作没查过
+    private class Outcome(val result: OperationResult?, val snapshot: CredentialSnapshot?, val adbSecurityOff: Boolean?)
 
     // 只在主线程读写
     private var inFlight: UserAction? = null
@@ -339,6 +345,10 @@ class MainViewModel(
         val reconnect = !returningFromShizuku
         returningFromShizuku = false
         session.onForeground(reconnect = reconnect)
+        // 可能刚从开发者选项回来，重读一次看开关是否已打开；已断开的由重连后的自动读取处理
+        if (state.value.adbSecurityOff && session.state.value is ConnectionState.Connected) {
+            perform(Request(UserAction.READ), auto = true)
+        }
     }
 
     fun onBackground(changingConfigurations: Boolean = false) {
@@ -547,6 +557,7 @@ class MainViewModel(
                         connection = connection,
                         guideOpen = if (closeCompletionGuide) false else it.guideOpen,
                         connectVerifyFailure = if (!connected) null else it.connectVerifyFailure,
+                        adbSecurityOff = connected && it.adbSecurityOff,
                     )
                 }
             }
@@ -617,8 +628,8 @@ class MainViewModel(
 
     private suspend fun runOperation(request: Request, settings: PrivilegedSettings): Outcome {
         var snapshot: CredentialSnapshot? = null
+        val switcher = CredentialSwitcher(settings, store, log, checkAdbSecurity, clock)
         val result: OperationResult? = try {
-            val switcher = CredentialSwitcher(settings, store, log, clock)
             when (request.action) {
                 UserAction.READ -> {
                     snapshot = switcher.readCurrent()
@@ -643,7 +654,10 @@ class MainViewModel(
                 RollbackResult.NotNeeded,
             )
         }
-        return Outcome(result, snapshot ?: result?.snapshotOrNull())
+        val read = snapshot ?: result?.snapshotOrNull()
+        // 刚因为开关没打开而未写入时，不用再查
+        if (read != null && result !is OperationResult.AdbSecurityOff) switcher.isAdbSecurityOff()
+        return Outcome(result, read, switcher.lastAdbSecurityOff)
     }
 
     // 点击后目标可能刚被卸载或停用，写入前按最新列表再确认
@@ -665,6 +679,7 @@ class MainViewModel(
         is OperationResult.ChangedElsewhere -> snapshot
         is OperationResult.Mismatch -> conflict.actual
         is OperationResult.PrimaryWouldBreak -> snapshot
+        is OperationResult.AdbSecurityOff -> snapshot
         // 确认框和卡片要显示同一份值
         is OperationResult.ConfirmRestore -> preview.current
         else -> null
@@ -687,9 +702,10 @@ class MainViewModel(
             // 差异表要跟着新读到的值更新：「恢复到这次操作之前」对照的就是这份值
             val mismatch = state.result as? OperationResult.Mismatch
             // 撤回没有开始时，不一致的结论和两个选择仍然有效
-            val awaitingChoice = (request.action == UserAction.READ ||
-                (request.action == UserAction.REVERT &&
-                    (result == OperationResult.NotConnected || result is OperationResult.PrimaryWouldBreak))) &&
+            val revertNotStarted = request.action == UserAction.REVERT &&
+                (result == OperationResult.NotConnected || result is OperationResult.PrimaryWouldBreak ||
+                    result is OperationResult.AdbSecurityOff)
+            val awaitingChoice = (request.action == UserAction.READ || revertNotStarted) &&
                 persisted.pending != null && mismatch != null
             val kept = if (awaitingChoice && snapshot != null) {
                 mismatch.copy(conflict = mismatch.conflict.copy(actual = snapshot))
@@ -704,6 +720,9 @@ class MainViewModel(
             val refreshed = state.copy(
                 current = snapshot ?: state.current,
                 currentReadAtMillis = if (snapshot != null) clock() else state.currentReadAtMillis,
+                // 提示已随断开复位，不让晚到的结果再带回来
+                adbSecurityOff = session.state.value is ConnectionState.Connected &&
+                    (outcome?.adbSecurityOff ?: state.adbSecurityOff),
                 result = kept,
                 connectVerifyFailure = verifyFailure,
             ).synced(persisted)
@@ -719,6 +738,7 @@ class MainViewModel(
                         result is OperationResult.Failed -> Notice.REFRESH_FAILED
                         result == OperationResult.NotConnected -> Notice.CONNECT_FIRST
                         result is OperationResult.PrimaryWouldBreak -> Notice.REVERT_BREAKS_PRIMARY
+                        result is OperationResult.AdbSecurityOff -> Notice.ADB_SECURITY_OFF
                         else -> state.notice
                     },
                 )
@@ -730,8 +750,10 @@ class MainViewModel(
                     restorePreviewChanged = result.changedSincePreview,
                 )
                 else -> refreshed.copy(
-                    result = result,
+                    // 由页面顶部的提示说明，不占结果条
+                    result = result.takeUnless { it is OperationResult.AdbSecurityOff },
                     resultAction = request.action,
+                    notice = if (result is OperationResult.AdbSecurityOff) Notice.ADB_SECURITY_OFF else state.notice,
                     restorePreview = if (restoring) null else state.restorePreview,
                     restorePreviewChanged = if (restoring) false else state.restorePreviewChanged,
                 )

@@ -40,6 +40,18 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
     var beforeWrite: ((CredentialKey) -> Unit)? = null
     var closed = false
 
+    var adbSecurityOn = true
+
+    // 非空时优先于 adbSecurityOn
+    var adbSecurityRaw: String? = null
+
+    var root = false
+
+    var adbSecurityError: Throwable? = null
+    var adbSecurityQueries = 0
+
+    var denyWritesWith: String? = null
+
     private val alreadyFailed = mutableSetOf<CredentialKey>()
 
     operator fun get(key: CredentialKey): SettingValue = stored[key] ?: SettingValue.Unset
@@ -56,6 +68,7 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
     override suspend fun write(key: CredentialKey, value: SettingValue) {
         beforeWrite?.invoke(key)
         if (!connected) throw ChannelLostException("fake: disconnected")
+        denyWritesWith?.let { throw CommandFailedException(255, it) }
         val failFirst = key in failWritesOn && alreadyFailed.add(key)
         if (failFirst || (failAllWritesAfterFirstFailure && alreadyFailed.isNotEmpty())) {
             throw CommandFailedException(1, "injected")
@@ -63,6 +76,14 @@ class FakePrivilegedSettings(initial: Map<CredentialKey, SettingValue> = emptyMa
         if (value is SettingValue.Present) stored[key] = value else stored.remove(key)
         writes += key to value
         if (writes.size == disconnectAfterWrites) connected = false
+    }
+
+    override suspend fun adbSecurityProperty(): String? {
+        adbSecurityQueries++
+        adbSecurityError?.let { throw it }
+        if (!connected) throw ChannelLostException("fake: disconnected")
+        if (root) return null
+        return adbSecurityRaw ?: if (adbSecurityOn) "1" else "0"
     }
 
     override suspend fun reconnect(): Boolean {

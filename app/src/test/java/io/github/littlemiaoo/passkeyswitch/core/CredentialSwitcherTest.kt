@@ -5,12 +5,14 @@ import io.github.littlemiaoo.passkeyswitch.core.CredentialKey.ENABLED
 import io.github.littlemiaoo.passkeyswitch.core.CredentialKey.PRIMARY
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Present
 import io.github.littlemiaoo.passkeyswitch.core.SettingValue.Unset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class CredentialSwitcherTest {
@@ -20,12 +22,16 @@ class CredentialSwitcherTest {
         autofill = Present("com.onepassword.android/com.onepassword.android.Autofill"),
     )
 
-    private class Fixture(initial: CredentialSnapshot, initialFile: Map<String, String>) {
+    private class Fixture(
+        initial: CredentialSnapshot,
+        initialFile: Map<String, String>,
+        checkAdbSecurity: Boolean = false,
+    ) {
         val settings = fakeSettingsOf(initial)
         val file = FakeKeyValueFile(initialFile)
         var store = newStateStore(file)
         val log = DiagnosticsLog({ 1000L })
-        val switcher = CredentialSwitcher(settings, store, log) { 1000L }
+        val switcher = CredentialSwitcher(settings, store, log, checkAdbSecurity) { 1000L }
         val backup get() = store.load().backup
         val pendingCheck get() = store.load().pending
 
@@ -1642,5 +1648,131 @@ class CredentialSwitcherTest {
         assertTrue(f.switcher.undo() is OperationResult.PrimaryWouldBreak)
         assertEquals(writes, f.settings.writes.size)
         assertNull(f.store.load().undo)
+    }
+
+    private fun lockedFixture() = Fixture(base, emptyMap(), checkAdbSecurity = true).also { it.settings.adbSecurityOn = false }
+
+    private suspend fun assertBlocked(prepare: suspend Fixture.() -> Unit, action: suspend Fixture.() -> OperationResult) {
+        val f = Fixture(base, emptyMap(), checkAdbSecurity = true)
+        f.prepare()
+        f.settings.adbSecurityOn = false
+        val storedBefore = f.store.load()
+        val valuesBefore = f.settings.stored.toMap()
+        val writesBefore = f.settings.writes.size
+        val result = f.action()
+        assertTrue("$result", result is OperationResult.AdbSecurityOff)
+        assertEquals(writesBefore, f.settings.writes.size)
+        assertEquals(valuesBefore, f.settings.stored.toMap())
+        assertEquals(storedBefore, f.store.load())
+    }
+
+    @Test fun adbSecurityOffBlocksChangeBeforeAnythingIsWrittenOrStored() = runTest {
+        val f = lockedFixture()
+        assertEquals(OperationResult.AdbSecurityOff(base), f.switcher.apply(ChangeTarget(passkey = OP)))
+        assertTrue(f.settings.writes.isEmpty())
+        assertEquals(PersistedState(), f.store.load())
+    }
+
+    @Test fun adbSecurityOffBlocksUndo() = runTest {
+        assertBlocked({ switcher.apply(ChangeTarget(passkey = OP)) }) { switcher.undo() }
+    }
+
+    @Test fun adbSecurityOffBlocksRestoreAlreadyAtPreview() = runTest {
+        assertBlocked({ switcher.apply(ChangeTarget(passkey = OP)) }) { switcher.previewRestore() }
+    }
+
+    @Test fun adbSecurityOffBlocksConfirmedRestore() = runTest {
+        var previewed: CredentialSnapshot? = null
+        assertBlocked({
+            switcher.apply(ChangeTarget(passkey = OP))
+            previewed = (switcher.previewRestore() as OperationResult.ConfirmRestore).preview.current
+        }) { switcher.restore(previewed!!) }
+    }
+
+    @Test fun adbSecurityOffBlocksRevert() = runTest {
+        var shown: CredentialSnapshot? = null
+        assertBlocked({
+            settings.readOverride = { key, value -> if (key == PRIMARY && settings.writes.isNotEmpty()) Present(BW.flatten()) else value }
+            shown = (switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Mismatch).conflict.actual
+        }) { switcher.revertPending(shown!!) }
+    }
+
+    @Test fun adbSecurityOffDoesNotHideThatNothingNeedsChanging() = runTest {
+        assertEquals(OperationResult.NoChange(base), lockedFixture().switcher.apply(ChangeTarget(passkey = X)))
+    }
+
+    @Test fun adbSecurityIsNotAskedOnOtherBrands() = runTest {
+        val f = fixture()
+        f.settings.adbSecurityOn = false
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
+        assertFalse(f.switcher.isAdbSecurityOff())
+        assertEquals(0, f.settings.adbSecurityQueries)
+    }
+
+    @Test fun adbSecurityOnLetsTheChangeThrough() = runTest {
+        val f = Fixture(base, emptyMap(), checkAdbSecurity = true)
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
+        assertFalse(f.switcher.isAdbSecurityOff())
+    }
+
+    // 从没动过这个开关时读到空串，等于没打开
+    @Test fun adbSecurityValuesMatchTheSystem() = runTest {
+        suspend fun off(raw: String): Boolean {
+            val f = Fixture(base, emptyMap(), checkAdbSecurity = true)
+            f.settings.adbSecurityRaw = raw
+            return f.switcher.isAdbSecurityOff()
+        }
+        listOf("1", "true", "y", "yes", "on").forEach { assertFalse(it, off(it)) }
+        listOf("0", "false", "", "2").forEach { assertTrue(it, off(it)) }
+    }
+
+    // 诊断里要能区分"关着"（0）和"读到空"
+    @Test fun blockedChangeRecordsTheRawAdbSecurityValue() = runTest {
+        val f = lockedFixture()
+        f.settings.adbSecurityRaw = ""
+        f.switcher.apply(ChangeTarget(passkey = OP))
+        assertTrue(f.log.entries().any { "「USB 调试（安全设置）」没开（读到 \"\"）" in it.message })
+    }
+
+    @Test fun rootChannelIsNotBlocked() = runTest {
+        val f = lockedFixture()
+        f.settings.root = true
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
+    }
+
+    @Test fun failedAdbSecurityQueryDoesNotBlock() = runTest {
+        val f = lockedFixture()
+        f.settings.adbSecurityError = CommandFailedException(126, "command not allowed")
+        assertFalse(f.switcher.isAdbSecurityOff())
+        assertTrue(f.switcher.apply(ChangeTarget(passkey = OP)) is OperationResult.Verified)
+    }
+
+    @Test fun cancelledAdbSecurityQueryIsNotSwallowed() = runTest {
+        val f = lockedFixture()
+        f.settings.adbSecurityError = CancellationException("stop")
+        try {
+            f.switcher.isAdbSecurityOff()
+            fail("expected CancellationException")
+        } catch (_: CancellationException) {
+        }
+    }
+
+    @Test fun deniedWriteIsReportedAsDeniedAndLeavesNothingBehind() = runTest {
+        val f = fixture()
+        val stderr = "Exception occurred while executing 'put':\njava.lang.SecurityException: Permission denial, " +
+            "must have one of: (android.permission.WRITE_SECURE_SETTINGS)\n\tat android.os.Parcel.readException(Parcel.java:1)"
+        f.settings.denyWritesWith = stderr
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
+        assertEquals(FailureCause.WriteDenied("CommandFailedException: exit=255: $stderr"), result.cause)
+        assertEquals(RollbackResult.Succeeded, result.rollback)
+        assertEquals(PersistedState(), f.store.load())
+        assertTrue(f.log.entries().any { "Parcel.java:1" in it.message })
+    }
+
+    @Test fun otherWriteErrorsAreNotCalledDenied() = runTest {
+        val f = fixture()
+        f.settings.denyWritesWith = "java.lang.SecurityException: something else"
+        val result = f.switcher.apply(ChangeTarget(passkey = OP)) as OperationResult.Failed
+        assertTrue(result.cause is FailureCause.Raw)
     }
 }

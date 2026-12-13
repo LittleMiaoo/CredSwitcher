@@ -2,7 +2,7 @@ package io.github.littlemiaoo.passkeyswitch.shizuku
 
 import android.os.Bundle
 import androidx.annotation.Keep
-import io.github.littlemiaoo.passkeyswitch.core.isAllowedSettingsCommand
+import io.github.littlemiaoo.passkeyswitch.core.isAllowedCommand
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
@@ -15,7 +15,7 @@ class ShizukuShellService : IShellService.Stub() {
 
     override fun exec(argv: Array<String>): Bundle {
         val result = Bundle()
-        if (!isAllowedSettingsCommand(argv.toList())) {
+        if (!isAllowedCommand(argv.toList())) {
             result.putInt(KEY_EXIT, 126)
             result.putString(KEY_OUT, "")
             result.putString(KEY_ERR, "command not allowed")

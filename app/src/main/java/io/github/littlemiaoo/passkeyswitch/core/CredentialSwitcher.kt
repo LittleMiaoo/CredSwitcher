@@ -49,6 +49,9 @@ sealed interface OperationResult {
     /** 写入会让当前首选失效，没有写入；撤销时撤销记录已清除，保存或撤回时本机记录不变。 */
     data class PrimaryWouldBreak(val snapshot: CredentialSnapshot) : OperationResult
 
+    /** 小米系统的「USB 调试（安全设置）」没打开：没有写入，也没有留下操作记录。 */
+    data class AdbSecurityOff(val snapshot: CredentialSnapshot) : OperationResult
+
     /** 目标组件已被卸载或停用，没有写入。 */
     data object TargetUnavailable : OperationResult
 
@@ -67,10 +70,35 @@ class CredentialSwitcher(
     private val settings: PrivilegedSettings,
     private val store: StateStore,
     private val log: DiagnosticsLog,
+    // 只在小米系统上为 true：别的系统没有这个开关，查到的总是"没打开"
+    private val checkAdbSecurity: Boolean = false,
     private val clock: () -> Long,
 ) {
     /** 失败时重连一次再读，仍失败则抛出异常。 */
     suspend fun readCurrent(): CredentialSnapshot = readWithRetry("读取")
+
+    /**
+     * 必须在写入前查：小米系统拒绝一次后会缓存结果，用户打开开关后马上重试仍会失败。
+     * 查询出错时返回 false，由写入自己报错。
+     */
+    suspend fun isAdbSecurityOff(): Boolean {
+        if (!checkAdbSecurity) return false
+        val off = try {
+            val raw = settings.adbSecurityProperty()
+            (raw != null && raw !in ADB_SECURITY_ON).also { if (it) log.record("「USB 调试（安全设置）」没开（读到 \"$raw\"）") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.record("查询「USB 调试（安全设置）」失败：${e.summary()}")
+            false
+        }
+        lastAdbSecurityOff = off
+        return off
+    }
+
+    /** 最近一次查询结果；还没查过时为 null。 */
+    var lastAdbSecurityOff: Boolean? = null
+        private set
 
     /** 要停用的组件若已成为首选，返回 [OperationResult.PrimaryWouldBreak]，不写入。 */
     suspend fun apply(target: ChangeTarget): OperationResult {
@@ -237,8 +265,10 @@ class CredentialSwitcher(
         return null
     }
 
-    private fun restorePreview(current: CredentialSnapshot, changedSincePreview: Boolean): OperationResult {
+    private suspend fun restorePreview(current: CredentialSnapshot, changedSincePreview: Boolean): OperationResult {
         val (backup, _) = planRestoreOrClear(current) ?: return OperationResult.AlreadyRestored
+        // 确认之后也写不进去，不让用户白确认一次
+        if (isAdbSecurityOff()) return OperationResult.AdbSecurityOff(current)
         val preview = RestorePreview(backup.createdAtMillis, current, restoreRows(current, backup.snapshot))
         return OperationResult.ConfirmRestore(preview, changedSincePreview)
     }
@@ -248,6 +278,7 @@ class CredentialSwitcher(
         current: CredentialSnapshot,
         dropUndo: Boolean = false,
     ): OperationResult {
+        if (isAdbSecurityOff()) return OperationResult.AdbSecurityOff(current)
         val state = store.load()
         // 连续改动时，备份始终是第一次改动前的值
         val createsBackup = state.backup == null && planned.kind.isUserChange
@@ -276,10 +307,12 @@ class CredentialSwitcher(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val cause = e.summary()
-                log.record("写入 ${change.key.settingName} 失败：$cause")
+                val diagnostic = e.summary()
+                log.record("写入 ${change.key.settingName} 失败：$diagnostic")
                 if (e is ChannelLostException) reconnect()
-                return OperationResult.Failed(FailureCause.Raw(cause), rollback(attempted, record))
+                val denied = e is CommandFailedException && "WRITE_SECURE_SETTINGS" in e.stderr
+                val cause = if (denied) FailureCause.WriteDenied(diagnostic) else FailureCause.Raw(diagnostic)
+                return OperationResult.Failed(cause, rollback(attempted, record))
             }
         }
         return null
@@ -415,6 +448,7 @@ class CredentialSwitcher(
                 OperationResult.NothingToUndo -> "没有可撤销的改动"
                 is OperationResult.ChangedElsewhere -> "涉及的项已在别处被改动，未撤销"
                 is OperationResult.PrimaryWouldBreak -> "会让当前首选失效（或要关掉的已是首选），没有写入"
+                is OperationResult.AdbSecurityOff -> "「USB 调试（安全设置）」没开，没有写入"
                 OperationResult.TargetUnavailable -> "目标提供方不可用"
                 is OperationResult.ConfirmRestore ->
                     "等待确认恢复（${result.preview.rows.count { it.changes }} 项不同）" +
@@ -447,6 +481,8 @@ class CredentialSwitcher(
     private fun Exception.summary(): String = "${javaClass.simpleName}: ${message.orEmpty()}"
 
     private companion object {
+        // 与系统的 SystemProperties.getBoolean(key, false) 判断一致
+        val ADB_SECURITY_ON = setOf("1", "true", "y", "yes", "on")
         const val UNDO_DROPPED = "撤回的是没核对通过的改动，更早的撤销记录一并作废"
     }
 }

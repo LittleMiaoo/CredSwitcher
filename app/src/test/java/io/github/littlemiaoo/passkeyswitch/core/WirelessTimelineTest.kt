@@ -55,4 +55,11 @@ class WirelessTimelineTest {
         listOf("Xiaomi", "Redmi", "POCO", "xiaomi").forEach { assertTrue(it, isXiaomiFamily(it)) }
         listOf("Google", "").forEach { assertFalse(it, isXiaomiFamily(it)) }
     }
+
+    @Test fun adbSecuritySwitchNeedsXiaomisOwnSystem() {
+        val miui: (String) -> Boolean = { it == "miui.os.Build" }
+        assertTrue(hasAdbSecuritySwitch("Xiaomi", miui))
+        assertFalse(hasAdbSecuritySwitch("Xiaomi") { false })
+        assertFalse(hasAdbSecuritySwitch("Google", miui))
+    }
 }

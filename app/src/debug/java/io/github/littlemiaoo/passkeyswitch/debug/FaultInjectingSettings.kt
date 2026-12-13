@@ -50,6 +50,8 @@ class FaultInjectingSettings(
         wrote = true
     }
 
+    override suspend fun adbSecurityProperty(): String? = inner.adbSecurityProperty()
+
     override suspend fun reconnect(): Boolean {
         if (dropped) {
             FaultInjector.mode = FaultMode.NONE

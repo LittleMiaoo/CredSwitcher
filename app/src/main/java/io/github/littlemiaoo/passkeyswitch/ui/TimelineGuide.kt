@@ -145,6 +145,8 @@ fun TimelineGuide(
 
                                 TimelineStep.PAIR -> {
                                     PairStep(pairing, notifications, actions)
+                                    // 不只对小米显示：其他系统也可能有类似的开关
+                                    Hint(stringResource(R.string.pair_adb_security_hint))
                                     if (showXiaomiTip) Hint(stringResource(R.string.xiaomi_pairing_tip))
                                 }
 

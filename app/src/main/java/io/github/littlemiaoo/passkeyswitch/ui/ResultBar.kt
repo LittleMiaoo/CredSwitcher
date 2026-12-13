@@ -93,6 +93,8 @@ fun ResultBar(state: MainUiState, names: SettingNames, actions: SwitchActions, m
                         },
                     ),
                 )
+                // 正常由页面顶部的提示显示，不会落到这里
+                is OperationResult.AdbSecurityOff -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.adb_security_off))
                 OperationResult.TargetUnavailable -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.target_unavailable))
                 OperationResult.NoBackup -> LineWithIcon(R.drawable.ic_info, stringResource(R.string.no_backup))
                 // 正常由确认框显示，不会落到这里
@@ -105,6 +107,26 @@ fun ResultBar(state: MainUiState, names: SettingNames, actions: SwitchActions, m
                     onAction = actions.onGoConnect,
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun AdbSecurityBanner(onOpenDeveloperOptions: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            LineWithAction(
+                icon = R.drawable.ic_info,
+                text = stringResource(R.string.adb_security_off),
+                action = stringResource(R.string.auth_go_enable),
+                enabled = true,
+                onAction = onOpenDeveloperOptions,
+            )
         }
     }
 }

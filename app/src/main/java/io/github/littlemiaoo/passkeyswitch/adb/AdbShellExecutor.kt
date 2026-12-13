@@ -4,7 +4,7 @@ import com.flyfishxu.kadb.Kadb
 import io.github.littlemiaoo.passkeyswitch.core.ChannelLostException
 import io.github.littlemiaoo.passkeyswitch.core.ShellExecutor
 import io.github.littlemiaoo.passkeyswitch.core.ShellResult
-import io.github.littlemiaoo.passkeyswitch.core.buildSettingsCommandLine
+import io.github.littlemiaoo.passkeyswitch.core.buildCommandLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,7 +21,7 @@ class AdbShellExecutor(private val connect: suspend () -> Kadb) : ShellExecutor 
 
     override suspend fun run(argv: List<String>): ShellResult = withContext(Dispatchers.IO) {
         // 放在 try 外面：不允许的命令是程序错误，不能当成通道断开
-        val commandLine = buildSettingsCommandLine(argv)
+        val commandLine = buildCommandLine(argv)
         try {
             connectOrThrow()
             val response = kadb!!.shell(commandLine)

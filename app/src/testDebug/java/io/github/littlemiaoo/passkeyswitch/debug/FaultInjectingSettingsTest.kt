@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -19,6 +20,8 @@ private class RecordingSettings : PrivilegedSettings {
     var readCount = 0
     var reconnectCount = 0
     var closed = false
+    var adbSecurity: String? = "1"
+    override suspend fun adbSecurityProperty() = adbSecurity
     override suspend fun read(key: CredentialKey): SettingValue {
         readCount++
         return stored[key] ?: SettingValue.Unset
@@ -48,6 +51,12 @@ class FaultInjectingSettingsTest {
 
     @After fun reset() {
         FaultInjector.mode = FaultMode.NONE
+    }
+
+    @Test fun adbSecurityQueryPassesThrough() = runTest {
+        assertEquals("1", settings.adbSecurityProperty())
+        inner.adbSecurity = null
+        assertNull(settings.adbSecurityProperty())
     }
 
     @Test fun failNextWriteThrowsOnceThenResets() = runTest {

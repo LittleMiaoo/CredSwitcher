@@ -43,6 +43,7 @@
     <string name="notice_refresh_failed">Couldn’t refresh. The last values read are still shown below.</string>
     <string name="notice_connect_first">Connect first</string>
     <string name="notice_revert_breaks_primary">Restoring would disable the preferred service. No settings were written</string>
+    <string name="adb_security_off">Turn on “USB debugging (Security settings)” first</string>
     <string name="current_unknown">Not read yet</string>
     <string name="read_current">Read current settings</string>
     <string name="action_refresh">Refresh</string>
@@ -202,6 +203,7 @@
     <string name="auth_connect_wifi">Wireless debugging requires Wi-Fi. Connect to any Wi-Fi network first</string>
     <string name="auth_open_wifi">Open Wi-Fi settings</string>
     <string name="auth_pair_steps">1. Tap Start pairing below.\n2. In Developer options, open Wireless debugging and tap Pair device with pairing code.\n3. Enter the pairing code in the notification.</string>
+    <string name="pair_adb_security_hint">If you see “USB debugging (Security settings)”, turn it on too</string>
     <string name="auth_start_pairing">Start pairing</string>
     <string name="auth_open_developer_options">Open Developer options</string>
     <string name="auth_pairing_searching">Waiting to pair… In Wireless debugging, tap Pair device with pairing code</string>
@@ -265,6 +267,7 @@
     <string name="failure_cannot_revert">This record doesn’t contain the settings from before the operation, so they can’t be restored</string>
     <string name="failure_record_storage">Couldn’t save the backup and operation record. No changes were made. Check available storage and try again.</string>
     <string name="failure_accept_storage">Couldn’t save. Check available storage and try again.</string>
+    <string name="failure_write_denied">Android denied the change. Check the permission limits in Developer options or try again later</string>
     <!-- 同名或同一应用有多个服务时，名称后缀用的括号 -->
     <string name="name_suffix_open">" ("</string>
     <string name="name_suffix_close">")"</string>

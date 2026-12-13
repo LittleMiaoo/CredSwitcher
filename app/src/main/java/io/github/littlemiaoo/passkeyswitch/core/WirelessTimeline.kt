@@ -52,3 +52,7 @@ fun wirelessTimeline(
 
 fun isXiaomiFamily(manufacturer: String): Boolean =
     manufacturer.lowercase() in setOf("xiaomi", "redmi", "poco")
+
+/** 不能只看品牌：刷了第三方系统的小米手机没有这个开关，查到的总是"没打开"，会永远无法写入。 */
+fun hasAdbSecuritySwitch(manufacturer: String, classExists: (String) -> Boolean): Boolean =
+    isXiaomiFamily(manufacturer) && classExists("miui.os.Build")

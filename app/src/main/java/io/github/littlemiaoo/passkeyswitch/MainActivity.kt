@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity() {
                 val connectFirst = stringResource(R.string.notice_connect_first)
                 val revertBreaksPrimary = stringResource(R.string.notice_revert_breaks_primary)
                 val goConnect = stringResource(R.string.action_go_connect)
+                val adbSecurityOff = stringResource(R.string.adb_security_off)
+                val goEnable = stringResource(R.string.auth_go_enable)
                 // 挂起之后不能再读 state，提示可能已经换了
                 val notice = state.notice
                 LaunchedEffect(notice) {
@@ -110,6 +112,16 @@ class MainActivity : ComponentActivity() {
                     when (notice) {
                         Notice.REFRESH_FAILED -> snackbar.showSnackbar(refreshFailed)
                         Notice.REVERT_BREAKS_PRIMARY -> snackbar.showSnackbar(revertBreaksPrimary)
+                        Notice.ADB_SECURITY_OFF -> {
+                            val result = snackbar.showSnackbar(
+                                adbSecurityOff,
+                                actionLabel = goEnable,
+                                duration = SnackbarDuration.Long,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                open(SystemIntents.developerSettings(highlightWirelessDebugging = false))
+                            }
+                        }
                         Notice.CONNECT_FIRST -> {
                             // 带按钮的提示默认一直显示，会挡住之后的提示，所以限时
                             val result = snackbar.showSnackbar(
@@ -266,6 +278,10 @@ class MainActivity : ComponentActivity() {
                                             SystemIntents.autofillSettings(packageName)
                                         },
                                     )
+                                },
+                                // 这个开关不在无线调试那一项里，不让系统滚动过去
+                                onOpenDeveloperOptions = {
+                                    open(SystemIntents.developerSettings(highlightWirelessDebugging = false))
                                 },
                             ),
                         )

@@ -47,7 +47,7 @@ private fun shSplit(line: String): List<String> {
 
 private class ShParsingShell(val table: MutableMap<String, String>) : ShellExecutor {
     override suspend fun run(argv: List<String>): ShellResult {
-        val parsed = shSplit(buildSettingsCommandLine(argv))
+        val parsed = shSplit(buildCommandLine(argv))
         // settings --user <id> <verb> secure <key> [value]
         when (parsed[3]) {
             "get" -> return ShellResult(0, (table[parsed[5]] ?: "null") + "\n", "")
@@ -69,14 +69,19 @@ class ShellRoundTripTest {
     @Test fun everyValueSurvivesTheShellAsOneArgument() {
         for (value in awkward) {
             val argv = listOf("settings", "--user", "0", "put", "secure", "credential_service", value)
-            assertEquals(value, argv, shSplit(buildSettingsCommandLine(argv)))
+            assertEquals(value, argv, shSplit(buildCommandLine(argv)))
         }
     }
 
+    @Test fun commandLineForTheAdbSecurityQuery() = assertEquals(
+        listOf("getprop", "persist.security.adbinput"),
+        shSplit(buildCommandLine(listOf("getprop", "persist.security.adbinput"))),
+    )
+
     @Test fun commandLineRejectsAnythingOutsideTheWhitelist() {
-        assertThrows(IllegalArgumentException::class.java) { buildSettingsCommandLine(listOf("echo", "ok")) }
+        assertThrows(IllegalArgumentException::class.java) { buildCommandLine(listOf("echo", "ok")) }
         assertThrows(IllegalArgumentException::class.java) {
-            buildSettingsCommandLine(listOf("settings", "--user", "0", "put", "secure", "android_id", "x"))
+            buildCommandLine(listOf("settings", "--user", "0", "put", "secure", "android_id", "x"))
         }
     }
 

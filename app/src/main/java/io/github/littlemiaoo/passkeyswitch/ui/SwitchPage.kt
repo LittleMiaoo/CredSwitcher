@@ -80,6 +80,7 @@ class SwitchActions(
     val onReadCurrent: () -> Unit,
     val onGoConnect: () -> Unit,
     val onOpenSystemSettings: () -> Unit,
+    val onOpenDeveloperOptions: () -> Unit,
 )
 
 @Composable
@@ -112,6 +113,7 @@ fun SwitchPage(state: MainUiState, actions: SwitchActions, modifier: Modifier = 
                     )
                 }
             }
+            if (state.adbSecurityOff) AdbSecurityBanner(actions.onOpenDeveloperOptions)
             ResultBar(state, names, actions)
             val current = state.current
             if (current == null) {

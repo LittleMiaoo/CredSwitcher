@@ -2,6 +2,8 @@ package io.github.littlemiaoo.passkeyswitch.core
 
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -45,6 +47,19 @@ class ShellPrivilegedSettingsTest {
         val shell = FakeShellExecutor()
         ShellPrivilegedSettings(shell, userId = 10).write(CredentialKey.AUTOFILL, SettingValue.Present("x/y"))
         assertEquals(listOf(listOf("settings", "--user", "10", "put", "secure", "autofill_service", "x/y")), shell.commands)
+    }
+
+    @Test fun adbSecurityQueryReadsTheProperty() = runTest {
+        val shell = FakeShellExecutor(ShellResult(0, "1\n", ""))
+        assertEquals("1", ShellPrivilegedSettings(shell, userId = 10).adbSecurityProperty())
+        assertEquals(listOf(listOf("getprop", "persist.security.adbinput")), shell.commands)
+    }
+
+    // 系统只限制 shell（uid 2000）
+    @Test fun rootIsNotSubjectToAdbSecurity() = runTest {
+        val shell = FakeShellExecutor(ShellResult(0, "0\n", ""))
+        assertNull(ShellPrivilegedSettings(shell, userId = 10, isRoot = { true }).adbSecurityProperty())
+        assertTrue(shell.commands.isEmpty())
     }
 
     @Test fun nonZeroExitBecomesCommandFailed() = runTest {
